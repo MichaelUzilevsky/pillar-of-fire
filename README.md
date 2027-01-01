@@ -1,7 +1,12 @@
 # Pillar of Fire
 
-Plan treks in Israel, then follow them with no signal. This is step 1 of the plan: a working app that
-proves the risky parts on your iPhone.
+Plan treks in Israel, then follow them with no signal. iPhone only so far.
+
+- **Plan:** trail-following or hand-drawn routes, heights, climb, walking time, trail grade, days with
+  campsites, water and dry stretches, saved treks, GPX in and out.
+- **Before you go:** firing zones and reserves on the route, forecast, official warnings, daylight.
+- **On the trail:** position, what's left, off-route alert and way back, track recording, battery saver,
+  emergency card with Israeli grid coordinates. Hebrew and English.
 
 ## 1. Build the Israel map (on GitHub, no Mac needed)
 
@@ -36,6 +41,10 @@ You need Xcode (open it once and sign in under **Settings → Accounts**), Node 
    npm run phone
    ```
 
+   After a change to `app.config.ts` or `modules/`, run `npx expo prebuild -p ios` first. It may regenerate
+   `ios/`, so you may need to choose your Personal Team again. If CocoaPods reports an encoding error, set
+   `LANG=en_US.UTF-8`.
+
 3. If signing fails, open `ios/PillarofFire.xcworkspace`, select **PillarofFire → Signing & Capabilities**, choose your
    Personal Team, and run `npm run phone` again.
 4. If the iPhone refuses to open the app, trust your account under
@@ -51,6 +60,9 @@ Open **Offline maps** in the app, download Israel, then:
 1. **Map:** airplane mode on, Wi-Fi off. Trails, Hebrew names, contours and shaded hills should appear.
 2. **Route and heights:** run the Masada test.
 3. **Locked-screen GPS:** start the test, lock the phone, walk 3 minutes. You should get a spoken alert.
+
+Water sources, campsites and shops come from `pois.geojson` in the pack. A pack built before this was added
+has none: run the workflow again, then **Download again** in the app.
 
 Until all three pass, and you have tried it on a short familiar hike with a second navigation app,
 don't rely on it in the field.

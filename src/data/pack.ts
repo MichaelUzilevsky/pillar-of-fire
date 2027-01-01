@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import device from '../../modules/device';
 import type { Areas } from '../core/hazards';
+import type { Place, PlaceClass } from '../core/places';
 
 export type PackErrorKind = 'address' | 'network' | 'damaged' | 'space' | 'format';
 export class PackError extends Error {
@@ -138,4 +139,35 @@ export async function warningAreas(): Promise<Areas | null> {
     areas = { built: pack.built, data: JSON.parse(await packFile('areas.geojson').text()) as Areas };
   }
   return areas.data;
+}
+
+let places: { built: string; data: Place[] } | null = null;
+
+type PlaceFeature = { geometry: { coordinates: [number, number] }; properties: Omit<Place, 'id' | 'point'> & { class: PlaceClass } };
+
+export type SearchEntry = { name: string; name_en?: string; point: [number, number] };
+
+/** Towns, peaks and trails by name. Empty when no pack is installed or it predates this list. */
+export async function packSearch(): Promise<SearchEntry[]> {
+  if (!installedPack() || !packFile('search.json').exists) return [];
+  return JSON.parse(await packFile('search.json').text()) as SearchEntry[];
+}
+
+/** Water, campsites and the like. Null when no pack is installed, or it predates this list. */
+export async function packPlaces(): Promise<Place[] | null> {
+  const pack = installedPack();
+  if (!pack || !packFile('pois.geojson').exists) return null;
+  if (places?.built !== pack.built) {
+    const file = JSON.parse(await packFile('pois.geojson').text()) as { features: PlaceFeature[] };
+    places = {
+      built: pack.built,
+      data: file.features.map(({ geometry, properties }) => ({
+        ...properties,
+        point: geometry.coordinates,
+        // From the position, not a counter, so your water checks still match after a map update.
+        id: `${properties.class}:${geometry.coordinates.map((c) => c.toFixed(5)).join(',')}`,
+      })),
+    };
+  }
+  return places.data;
 }

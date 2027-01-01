@@ -1,113 +1,142 @@
-import {
-  Camera, GeoJSONSource, Layer, Map, type CameraRef, type PressEvent,
-} from '@maplibre/maplibre-react-native';
-import { useKeepAwake } from 'expo-keep-awake';
-import { File, Paths } from 'expo-file-system';
+import type { CameraRef } from '@maplibre/maplibre-react-native';
 import * as Location from 'expo-location';
-import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLOURS, pillarStyle } from '../map-style/style';
-import { daylightMargin } from '../src/core/daylight';
-import { climbStats, type Profile } from '../src/core/elevation';
-import { cumulative, distance, lineLength, pointAt, type LngLat } from '../src/core/geo';
-import { writeGpx, type TrackPoint } from '../src/core/gpx';
-import { formatItm, formatLatLng } from '../src/core/grid';
-import { findCrossings, type Crossing } from '../src/core/hazards';
-import { remaining, wayBack } from '../src/core/navigate';
-import { DEFAULT_WALKER, learnFactor, movingMinutes, walkingMinutes, type Walker } from '../src/core/walktime';
-import { load, save, trackPoints } from '../src/data/db';
-import { cleanAddress, installedPack, packDir, packFile, warningAreas } from '../src/data/pack';
+import { COLOURS, DEFAULT_LAYERS, type Layers } from '../map-style/style';
+import { lineLength, type LngLat } from '../src/core/geo';
+import { nearestPlace, recentCheck, type Place } from '../src/core/places';
+import type { NavMode, Prefs } from '../src/core/prefs';
+import { dayKey } from '../src/core/weather';
+import { installedPack, packSearch, type SearchEntry } from '../src/data/pack';
 import { useMyPosition } from '../src/data/position';
-import { NoRouteError, NoRouterError, profileOf, routeBetween } from '../src/data/router';
-import { begin, compass, current, finish, subscribe } from '../src/data/session';
-import { language, t } from '../src/i18n';
-import { MyPosition } from './MyPosition';
-import { Button, C, Notice, ProfileChart, s, Stat } from './ui';
+import { begin, current, restartGps, subscribe } from '../src/data/session';
+import { emptyTrek, newId, waterChecks } from '../src/data/treks';
+import { t } from '../src/i18n';
+import { finishHike } from './finishHike';
+import type { Finished } from './HikeSummary';
+import { bounds, mapLabels, MapCanvas, pointOn, tapReach, useMapStyle } from './MapCanvas';
+import { Chip, MapHome, SosButton, type Hit } from './MapHome';
+import { NavBanner } from './NavBanner';
+import { NavPanel } from './NavPanel';
+import { MapControls, RoundButton } from './MapControls';
+import { PlaceCard } from './PlaceCard';
+import { PlanHeader, type Insert } from './PlanHeader';
+import { PlanPanel, type Tool } from './PlanPanel';
+import { PlanSheet } from './PlanSheet';
+import { C, SHADOW } from './theme';
+import { TrekBrief } from './TrekBrief';
+import { UltraNav } from './UltraNav';
+import { Button, Notice, s } from './ui';
+import { useHikeFacts, type Hike } from './useHikeFacts';
+import type { PlanState } from './usePlan';
+import { useWayBack, type WayBack } from './useWayBack';
 
-type Plan = { points: LngLat[]; segments: LngLat[][] };
-const EMPTY: Plan = { points: [], segments: [] };
-const ONLINE_FONTS = 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf';
 const FOLLOW_ZOOM = 15;
-
-// The map places its own controls and doesn't mirror them, unlike our buttons.
-const START = I18nManager.isRTL ? 'right' : 'left';
-const END = I18nManager.isRTL ? 'left' : 'right';
-const fromSide = (top: number, side: 'left' | 'right', gap: number) =>
-  (side === 'left' ? { top, left: gap } : { top, right: gap });
+const BALANCED_FPS = 15;
 
 /** Off, centred on me with north up, or centred on me and turning with the phone. */
 type Follow = 'off' | 'centre' | 'heading';
+export type MapMode = 'home' | 'plan' | 'brief';
 
-export function joinSegments(segments: LngLat[][]): LngLat[] {
-  return segments.flatMap((seg, i) => (i ? seg.slice(1) : seg));
-}
-
-function useMapStyle(packUrl: string, built: string | undefined) {
-  return useMemo(() => {
-    if (built) {
-      const fonts = packDir('fonts').uri.replace(/\/$/, '');
-      return pillarStyle({
-        map: `pmtiles://${packFile('map.pmtiles').uri}`,
-        terrain: `pmtiles://${packFile('terrain.pmtiles').uri}`,
-        glyphs: `${fonts}/{fontstack}/{range}.pbf`,
-      }, language);
-    }
-    const base = cleanAddress(packUrl);
-    return base
-      ? pillarStyle({ map: `pmtiles://${base}/map.pmtiles`, terrain: `pmtiles://${base}/terrain.pmtiles`, glyphs: ONLINE_FONTS }, language)
-      : null;
-  }, [packUrl, built]);
-}
-
-const KeepAwake = () => {
-  useKeepAwake();
-  return null;
+type Props = {
+  packUrl: string; prefs: Prefs; onPrefs: (next: Prefs) => void; plan: PlanState;
+  mode: MapMode; onMode: (mode: MapMode) => void; onSos: () => void; onFinished: (done: Finished) => void;
 };
 
-async function shareGpx(name: string, points: TrackPoint[]) {
-  const file = new File(Paths.cache, `${name}.gpx`);
-  file.writeSync(writeGpx(name, points));
-  await Sharing.shareAsync(file.uri, { UTI: 'com.topografix.gpx', mimeType: 'application/gpx+xml' });
+/** Facts are a hook, so the walking screens are their own component, mounted only during a hike. */
+function Walking({ hike, map, prefs, onPrefs, plan, message, controls, back, onScrub, onNavMode, onRouteBack, onStop, onSos }: {
+  hike: Hike; map: React.ReactNode; prefs: Prefs; onPrefs: (next: Prefs) => void; plan: PlanState; message: string | null;
+  /** The buttons down the far side of the map: layers, orientation and zoom. */
+  controls: React.ReactNode; back: WayBack | null;
+  onScrub: (d: number | null) => void; onNavMode: (mode: NavMode) => void; onRouteBack: () => void;
+  onStop: () => void; onSos: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const facts = useHikeFacts(hike, prefs, plan.places);
+  if (prefs.navMode === 'ultra') {
+    return <UltraNav hike={hike} facts={facts} back={back} onSos={onSos} onNormal={() => onNavMode('normal')} onStop={onStop} />;
+  }
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
+        {map}
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 8, start: 12, end: 12, gap: 8 }}>
+          <NavBanner facts={facts} hike={hike} straightBack={!!back && !back.trail} onRouteBack={onRouteBack} />
+          {message && <Notice tone="danger">{message}</Notice>}
+          <View pointerEvents="box-none" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <View style={{ alignItems: 'flex-start', gap: 8 }}>
+              <SosButton onPress={onSos} />
+              {/* A row, so the button's flexGrow acts on its width and not its height. */}
+              <View style={{ flexDirection: 'row' }}>
+                <Button label={`${t.power}: ${t.modes[prefs.navMode]}`}
+                  onPress={() => onNavMode(prefs.navMode === 'normal' ? 'balanced' : 'ultra')} />
+              </View>
+            </View>
+            {controls}
+          </View>
+        </View>
+      </View>
+      <PlanSheet initial={0}>
+        <NavPanel hike={hike} facts={facts} prefs={prefs} onVoice={(voice) => onPrefs({ ...prefs, voice })}
+          onNavMode={onNavMode} onScrub={onScrub} onStop={onStop} />
+      </PlanSheet>
+    </View>
+  );
 }
 
-const lineFeature = (line: LngLat[]) => ({
-  type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: line },
-});
-
-export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; onOpenChecks: () => void }) {
+export function MapScreen({ packUrl, prefs, onPrefs, plan, mode, onMode, onSos, onFinished }: Props) {
   const insets = useSafeAreaInsets();
   const camera = useRef<CameraRef>(null);
   const built = installedPack()?.built;
-  const mapStyle = useMapStyle(packUrl, built);
+  const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
+  const walking = current()?.session.kind === 'hike';
+  const balanced = walking && prefs.navMode !== 'normal';
+  const shownLayers = useMemo(() => (balanced ? { ...layers, hills: false } : layers), [layers, balanced]);
+  const labels = mapLabels(prefs);
+  const mapStyle = useMapStyle(packUrl, built, labels, shownLayers);
 
-  const [plan, setPlan] = useState<Plan>(() => load<Plan>('plan') ?? EMPTY);
-  const [trails, setTrails] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [crossings, setCrossings] = useState<Crossing[] | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
   const [follow, setFollow] = useState<Follow>('off');
   const [located, setLocated] = useState(false);
+  const [place, setPlace] = useState<Place | null>(null);
+  const [index, setIndex] = useState<SearchEntry[]>([]);
+  const [snap, setSnap] = useState(true);
+  const [tool, setTool] = useState<Tool>(null);
+  const [grade, setGrade] = useState(false);
+  const [insert, setInsert] = useState<Insert>('end');
+  const [sheetFull, setSheetFull] = useState(false);
+  const [layering, setLayering] = useState(false);
+  const zoom = useRef(8);
   const zoomNext = useRef(false);
-  const [walker, setWalker] = useState<Walker>(() => load<Walker>('walker') ?? DEFAULT_WALKER);
+  /** Counts map loads: each new map has to be centred again. */
+  const [loads, setLoads] = useState(0);
   const [, redraw] = useState(0);
   useEffect(() => subscribe(() => redraw((n) => n + 1)), []);
 
+  const failed = useCallback((e: unknown) => setMessage(`${t.error}: ${String(e)}`), []);
   const live = current();
-  const hiking = live?.session.kind === 'hike' && live.route ? { ...live, route: live.route } : null;
-  const planned = useMemo(() => joinSegments(plan.segments), [plan]);
-  const line = hiking ? hiking.route.line : planned;
-  const shownProfile = hiking ? hiking.route.profile : profile;
-  const cum = useMemo(() => cumulative(line), [line]);
+  const hike: Hike | null = live?.session.kind === 'hike' && live.route ? { ...live, route: live.route } : null;
+  const line = hike ? hike.route.line : plan.line;
+  const back = useWayBack(hike, prefs.maxDifficulty);
 
-  const positionFailed = useCallback((e: unknown) => setMessage(`${t.error}: ${String(e)}`), []);
-  const me = useMyPosition(located, positionFailed);
+  const me = useMyPosition(located, failed);
   useEffect(() => {
-    Location.getForegroundPermissionsAsync().then((p) => setLocated(p.granted), positionFailed);
-  }, [positionFailed]);
+    Location.getForegroundPermissionsAsync().then((p) => setLocated(p.granted), failed);
+  }, [failed]);
+  useEffect(() => {
+    packSearch().then(setIndex, failed);
+  }, [built, failed]);
+
+  const fit = (route: LngLat[]) => {
+    if (route.length > 1) {
+      camera.current?.fitBounds(bounds(route), { padding: { top: mode === 'home' ? 160 : 80, bottom: 40, left: 40, right: 40 }, duration: 600 });
+    }
+  };
+  // Another trek was opened, here or on the Treks tab.
+  useEffect(() => fit(plan.line), [plan.trek.id]);
 
   useEffect(() => {
     if (follow === 'off' || !me) return;
@@ -118,7 +147,18 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
       duration: 500,
     });
     zoomNext.current = false;
-  }, [follow, me?.point, me?.heading]);
+  }, [follow, me?.point, me?.heading, loads]);
+  // The planner's sheet covers half the map, so the route is fitted into what is left.
+  useEffect(() => {
+    if (mode === 'plan') fit(plan.line);
+  }, [mode]);
+
+  // A hike starts, or is recovered after a relaunch, with the map following the hiker.
+  useEffect(() => {
+    if (!walking) return;
+    zoomNext.current = true;
+    setFollow('centre');
+  }, [walking]);
 
   const locate = async () => {
     try {
@@ -128,260 +168,202 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
       zoomNext.current = follow === 'off';
       setFollow(follow === 'centre' ? 'heading' : 'centre');
     } catch (e) {
-      positionFailed(e);
+      failed(e);
     }
   };
 
-  useEffect(() => {
-    save('plan', plan);
-    setProfile(null);
-    setCrossings(null);
+  const press = (point: LngLat) => {
+    if (hike) return;
     setScrub(null);
-    if (planned.length < 2) return;
-    let stale = false;
-    profileOf(planned).then((p) => !stale && setProfile(p)).catch((e) => console.warn('heights', e));
-    warningAreas()
-      .then((a) => !stale && setCrossings(a ? findCrossings(planned, a) : null))
-      .catch((e) => console.warn('areas', e));
-    return () => {
-      stale = true;
-    };
-  }, [plan, planned, built]);
-
-  const addPoint = useCallback(async (event: NativeSyntheticEvent<PressEvent>) => {
-    const to = event.nativeEvent.lngLat;
-    if (hiking || busy) return;
-    setMessage(null);
-    const from = plan.points.at(-1);
-    if (!from) return setPlan({ points: [to], segments: [] });
-    if (!trails) return setPlan({ points: [...plan.points, to], segments: [...plan.segments, [from, to]] });
-    setBusy(true);
-    try {
-      let seg = await routeBetween(from, to);
-      const points = [...plan.points];
-      // The first point moves onto the trail. Later ones are joined up, so the route has no gaps.
-      if (points.length === 1) points[0] = seg[0];
-      else if (distance(from, seg[0]) > 1) seg = [from, ...seg];
-      setPlan({ points: [...points, seg[seg.length - 1]], segments: [...plan.segments, seg] });
-    } catch (e) {
-      setMessage(e instanceof NoRouteError ? t.noRoute : e instanceof NoRouterError ? t.noRouter : `${t.error}: ${String(e)}`);
-    } finally {
-      setBusy(false);
+    if (mode === 'home') {
+      return setPlace(nearestPlace(plan.places ?? [], point, tapReach(zoom.current, point[1])));
     }
-  }, [plan, trails, busy, hiking]);
+    if (tool === 'cache') {
+      const cache = { id: newId(), point, litres: 2, date: dayKey(new Date()), confirmed: false };
+      plan.setTrek((old) => ({ ...old, caches: [...(old.caches ?? []), cache] }));
+    } else if (tool) {
+      const pin = { id: newId(), point, kind: tool, text: '' };
+      plan.setTrek((old) => ({ ...old, pins: [...(old.pins ?? []), pin] }));
+    } else if (insert === 'along' && plan.trek.points.length > 1) return void plan.insert(point);
+    else return void plan.add(point, snap);
+    setTool(null);
+  };
 
-  const undo = () => {
-    setMessage(null);
-    setPlan((p) => (p.points.length <= 1 ? EMPTY
-      : { points: p.points.slice(0, -1), segments: p.segments.slice(0, -1) }));
+  const hit = (found: Hit) => {
+    if (found.trek) {
+      plan.open(found.trek);
+      return onMode('brief');
+    }
+    setFollow('off');
+    setPlace(found.place ?? null);
+    camera.current?.easeTo({ center: found.point, zoom: FOLLOW_ZOOM, duration: 600 });
+  };
+
+  const startHere = () => {
+    if (!place) return;
+    const point = place.point;
+    plan.open({ ...emptyTrek(), points: [point] });
+    setPlace(null);
+    onMode('plan');
   };
 
   const start = async () => {
     setBusy(true);
     try {
-      if (await begin('hike', { line: planned, profile })) {
+      const route = { points: plan.trek.points, line: plan.line, profile: plan.profile ?? null, dayEnds: plan.days.map((d) => d.to), caches: plan.trek.caches };
+      if (await begin('hike', route)) {
         setLocated(true);
-        zoomNext.current = true;
-        setFollow('centre');
-      } else setMessage(t.locationDenied);
+        onMode('home');
+      } else Alert.alert(t.locationDenied);
     } catch (e) {
-      setMessage(`${t.error}: ${String(e)}`);
+      Alert.alert(t.error, String(e));
     } finally {
       setBusy(false);
     }
   };
 
+  const end = async () => {
+    const done = await finishHike(prefs.walker);
+    setFollow('off');
+    if (done) onFinished(done);
+  };
+
   const stop = () =>
     Alert.alert(t.stopAsk, undefined, [
       { text: t.cancel, style: 'cancel' },
-      {
-        text: t.stop,
-        onPress: async () => {
-          const hike = current();
-          const track = await finish();
-          setFollow('off');
-          if (track === null) return;
-          const points = trackPoints(track);
-          const p = hike?.route?.profile;
-          // Only a completed route says anything about your pace on it.
-          if (p && hike && hike.session.nav.along > 0.9 * p.at[p.at.length - 1]) {
-            const next = { ...walker, factor: learnFactor(walker, movingMinutes(points), p) };
-            save('walker', next);
-            setWalker(next);
-          }
-          if (points.length > 1) await shareGpx(`pillar-of-fire-${new Date().toISOString().slice(0, 10)}`, points).catch(() => {});
-        },
-      },
+      { text: t.stop, onPress: () => void end().catch(failed) },
     ]);
 
-  const marker = scrub !== null && line.length > 1 ? pointAt(line, cum, scrub) : null;
-  const points = {
-    type: 'FeatureCollection' as const,
-    features: (hiking ? [line[0], line[line.length - 1]] : plan.points).map((p, i) => ({
-      type: 'Feature' as const, properties: { first: i === 0 }, geometry: { type: 'Point' as const, coordinates: p },
-    })),
+  const navMode = (navMode: NavMode) => {
+    onPrefs({ ...prefs, navMode });
+    restartGps().catch(failed);
   };
+
+  const planning = mode === 'plan' && !hike;
+  const zoomBy = (by: number) => camera.current?.zoomTo(zoom.current + by, { duration: 250 });
+  const zoomButtons = { in: () => zoomBy(1), out: () => zoomBy(-1) };
+  const today = dayKey(new Date());
+  const checks = waterChecks();
+  const checked = (plan.places ?? []).filter((p) => {
+    const seen = recentCheck(p, checks, today, prefs.springTrustDays);
+    return seen !== null && seen.state !== 'dry';
+  }).map((p) => p.point);
+  const map = mapStyle ? (
+    <MapCanvas
+      key={built ?? 'online'}
+      mapStyle={mapStyle}
+      camera={camera}
+      line={line}
+      segments={hike ? undefined : plan.trek.segments}
+      off={hike ? undefined : plan.trek.off}
+      grade={planning && grade ? plan.profile : null}
+      waypoints={planning && !plan.trek.imported ? plan.trek.points : undefined}
+      onDragPoint={planning ? (i, to) => void plan.move(i, to) : undefined}
+      handles={planning && !plan.trek.imported ? plan.trek.segments.map((seg) => pointOn(seg, lineLength(seg) / 2)) : undefined}
+      onDragHandle={(i, to) => void plan.bend(i, to)}
+      caches={hike ? hike.route.caches : plan.trek.caches}
+      checked={layers.water ? checked : undefined}
+      pins={hike ? undefined : plan.trek.pins}
+      back={back}
+      scaleBottom={hike ? 12 : undefined}
+      marker={scrub !== null && line.length > 1 ? pointOn(line, scrub) : place?.point ?? null}
+      me={me}
+      fps={balanced ? BALANCED_FPS : undefined}
+      onPress={press}
+      onZoom={(z) => { zoom.current = z; }}
+      onUserMove={() => setFollow('off')}
+      onReady={() => {
+        if (walking) zoomNext.current = true;
+        setLoads((n) => n + 1);
+      }}
+      onFail={() => setMessage(t.error)}
+    />
+  ) : (
+    <View style={{ flex: 1, justifyContent: 'center', padding: 32 }}><Text style={s.heading}>{t.mapMissing}</Text></View>
+  );
+
+  if (hike) {
+    const controls = (
+      <MapControls zoomIn={zoomButtons.in} zoomOut={zoomButtons.out} labels={{ in: t.zoomIn, out: t.zoomOut }}>
+        <RoundButton icon={follow === 'off' ? 'locate' : follow === 'centre' ? 'heading' : 'north'} on={follow !== 'off'}
+          label={follow === 'off' ? t.position : follow === 'centre' ? t.turnWithMe : t.northUp} onPress={locate} />
+        <RoundButton icon="layers" label={t.mapLayers} on={layering} onPress={() => setLayering(!layering)} />
+        {layering && (Object.keys(t.layerNames) as (keyof Layers)[]).map((key) => (
+          <Chip key={key} label={t.layerNames[key]} on={layers[key]} onPress={() => setLayers({ ...layers, [key]: !layers[key] })} />
+        ))}
+      </MapControls>
+    );
+    return (
+      <View style={{ flex: 1, backgroundColor: COLOURS.paper }}>
+        <Walking hike={hike} map={map} prefs={prefs} onPrefs={onPrefs} plan={plan} message={message} controls={controls}
+          back={back} onScrub={setScrub} onNavMode={navMode} onSos={onSos} onStop={stop}
+          onRouteBack={() => {
+            setFollow('off');
+            if (back) fit(back.line);
+          }} />
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: COLOURS.paper }}>
-      {mapStyle ? (
-        <Map
-          key={built ?? 'online'}
-          style={{ flex: 1 }}
-          mapStyle={mapStyle}
-          onPress={addPoint}
-          onRegionWillChange={(e) => {
-            if (e.nativeEvent.userInteraction) setFollow('off');
-          }}
-          onDidFailLoadingMap={() => setMessage(t.error)}
-          logo={false}
-          attributionPosition={fromSide(insets.top + 8, START, 8)}
-          compassPosition={fromSide(insets.top + 112, END, 12)}
-          scaleBar
-          scaleBarPosition={fromSide(insets.top + 8, START, 44)}
-        >
-          <Camera
-            ref={camera}
-            initialViewState={{ center: line[0] ?? [35.1, 31.5], zoom: line.length ? 13 : 8 }}
-          />
-          {line.length > 1 && (
-            <GeoJSONSource id="route" data={lineFeature(line)}>
-              <Layer id="route-halo" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-                paint={{ 'line-color': '#ffffff', 'line-width': 9 }} />
-              <Layer id="route-line" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-                paint={{ 'line-color': COLOURS.route, 'line-width': 5 }} />
-            </GeoJSONSource>
-          )}
-          {points.features.length > 0 && (
-            <GeoJSONSource id="points" data={points}>
-              <Layer id="points-dot" type="circle" paint={{
-                'circle-radius': 7, 'circle-stroke-width': 3, 'circle-stroke-color': COLOURS.route,
-                'circle-color': ['case', ['get', 'first'], COLOURS.route, '#ffffff'],
-              }} />
-            </GeoJSONSource>
-          )}
-          {marker && (
-            <GeoJSONSource id="scrub" data={{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: marker } }}>
-              <Layer id="scrub-dot" type="circle" paint={{
-                'circle-radius': 8, 'circle-color': COLOURS.ink, 'circle-stroke-width': 3, 'circle-stroke-color': '#ffffff',
-              }} />
-            </GeoJSONSource>
-          )}
-          {me && <MyPosition {...me} />}
-        </Map>
-      ) : (
-        <View style={{ flex: 1, justifyContent: 'center', padding: 32 }}><Text style={s.heading}>{t.mapMissing}</Text></View>
+      <View style={{ flex: 1 }}>
+        {map}
+        <View pointerEvents="box-none" style={styles.actions}>
+          {mode === 'home' && !place && <SosButton onPress={onSos} />}
+          {!(planning && sheetFull) && <MapControls zoomIn={zoomButtons.in} zoomOut={zoomButtons.out} labels={{ in: t.zoomIn, out: t.zoomOut }}>
+            {mode === 'home' && (
+              <RoundButton icon={follow === 'off' ? 'locate' : follow === 'centre' ? 'heading' : 'north'} on={follow !== 'off'}
+                label={follow === 'off' ? t.position : follow === 'centre' ? t.turnWithMe : t.northUp} onPress={locate} />
+            )}
+          </MapControls>}
+          {/* A row, so the button's flexGrow acts on its width and not its height. */}
+          {mode === 'home' && !place && <View style={{ flexDirection: 'row' }}><Button label={t.plan} kind="main" onPress={() => onMode('plan')} /></View>}
+        </View>
+      </View>
+      {mode === 'home' && (
+        <MapHome places={plan.places ?? []} index={index} layers={layers} onLayers={setLayers} onHit={hit}
+          status={installedPack() ? t.dataPack : mapStyle ? t.dataLocal : t.dataNone} />
       )}
-
-      <View style={[styles.top, { top: insets.top + 8 }]}>
-        <Pressable accessibilityRole="button" onPress={onOpenChecks} style={styles.chip}>
-          <Text style={s.buttonText}>{t.offline}</Text>
-        </Pressable>
-        {mapStyle && (
-          <Pressable accessibilityRole="button" onPress={locate} style={[styles.chip, follow !== 'off' && styles.chipOn]}>
-            <Text style={[s.buttonText, follow !== 'off' && { color: '#fff' }]}>
-              {follow === 'off' ? t.position : follow === 'centre' ? t.turnWithMe : t.northUp}
-            </Text>
-          </Pressable>
-        )}
-      </View>
-
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
-        <ScrollView bounces={false} contentContainerStyle={{ gap: 12 }}>
-          {message && <Notice danger>{message}</Notice>}
-          {hiking ? (
-            <Hiking live={hiking} walker={walker} onStop={stop} onScrub={setScrub} />
-          ) : (
-            <>
-              {planned.length > 1 ? (
-                <Planned line={planned} profile={shownProfile} crossings={crossings} walker={walker} onScrub={setScrub} />
-              ) : (
-                <Text style={s.body}>{busy ? t.routing : plan.points.length ? t.planNext : t.planHint}</Text>
-              )}
-              <View style={s.row}>
-                <Button label={trails ? t.followTrails : t.freehand} busy={busy} onPress={() => setTrails(!trails)} />
-                <Button label={t.undo} disabled={busy || !plan.points.length} onPress={undo} />
-              </View>
-              {planned.length > 1 && (
-                <View style={s.row}>
-                  <Button label={t.share} onPress={() => shareGpx('pillar-of-fire-plan', planned.map((point) => ({ point }))).catch(() => {})} />
-                  <Button label={t.start} kind="main" disabled={busy} onPress={start} />
-                </View>
-              )}
-            </>
-          )}
-        </ScrollView>
-      </View>
+      {planning && (
+        <>
+          {!sheetFull && <PlanHeader plan={plan} prefs={prefs} onPrefs={onPrefs} index={index} snap={snap} onSnap={setSnap}
+            insert={insert} onInsert={setInsert}
+            onFound={(point) => camera.current?.easeTo({ center: point, zoom: FOLLOW_ZOOM - 2, duration: 600 })} />}
+          <PlanSheet onFull={setSheetFull}>
+            {message && <Notice tone="danger">{message}</Notice>}
+            <PlanPanel plan={plan} prefs={prefs} snap={snap} tool={tool} onTool={setTool} grade={grade} onGrade={setGrade}
+              onScrub={setScrub} onBrief={() => onMode('brief')} onClose={() => { setTool(null); onMode('home'); }} />
+          </PlanSheet>
+        </>
+      )}
+      {(mode === 'home' && (message || place)) && (
+        <View style={[styles.sheet, { paddingBottom: 12 }]}>
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ gap: 12 }}>
+            {message && <Notice tone="danger">{message}</Notice>}
+            {mode === 'home' && place && (
+              <PlaceCard place={place} me={me} prefs={prefs} onStart={startHere} onClose={() => setPlace(null)} />
+            )}
+          </ScrollView>
+        </View>
+      )}
+      {mode === 'brief' && (
+        <TrekBrief plan={plan} prefs={prefs} packUrl={packUrl} labels={labels} starting={busy}
+          onEdit={() => onMode('plan')} onStart={start}
+          onAddCache={() => {
+            setTool('cache');
+            onMode('plan');
+          }} onClose={() => onMode('home')} />
+      )}
     </View>
   );
 }
 
-function Planned({ line, profile, crossings, walker, onScrub }: {
-  line: LngLat[]; profile: Profile | null; crossings: Crossing[] | null; walker: Walker; onScrub: (d: number | null) => void;
-}) {
-  const stats = useMemo(() => (profile ? climbStats(profile) : null), [profile]);
-  const serious = crossings?.filter((c) => c.kind !== 'reserve') ?? [];
-  const reserves = crossings?.filter((c) => c.kind === 'reserve') ?? [];
-  const describe = (c: Crossing) =>
-    t.hazardOn(t.hazard[c.kind], (language === 'he' ? c.name : c.name_en ?? c.name) ?? '', t.km(c.from));
-  return (
-    <>
-      <View style={s.row}>
-        <Stat label={t.distance} value={t.km(lineLength(line))} />
-        {stats && <Stat label={t.climb} value={t.metres(stats.climb)} />}
-        {stats && <Stat label={t.descent} value={t.metres(stats.descent)} />}
-        {profile && <Stat label={t.walking} value={t.duration(walkingMinutes(profile, walker))} />}
-      </View>
-      {profile ? <ProfileChart profile={profile} onScrub={onScrub} /> : <Text style={s.caption}>{t.noHeights}</Text>}
-      {serious.length > 0 && <Notice danger>{`${serious.map(describe).join('\n')}\n${t.hazardCheck}`}</Notice>}
-      {reserves.length > 0 && <Text style={s.caption}>{reserves.map(describe).join('\n')}</Text>}
-      {!crossings && <Notice danger>{t.hazardUnknown}</Notice>}
-    </>
-  );
-}
-
-function Hiking({ live, walker, onStop, onScrub }: {
-  live: NonNullable<ReturnType<typeof current>> & { route: { line: LngLat[]; profile: Profile | null } };
-  walker: Walker; onStop: () => void; onScrub: (d: number | null) => void;
-}) {
-  const { route, session, last } = live;
-  const along = session.nav.along;
-  const left = route.profile ? remaining(route.profile, along, walker) : null;
-  const metres = Math.max(0, lineLength(route.line) - along);
-  const now = new Date();
-  const arrival = left && new Date(now.getTime() + left.minutes * 60_000);
-  const late = left && daylightMargin(now, left.minutes, route.line[route.line.length - 1]) < 0;
-  const back = session.nav.offRoute && last ? wayBack(route.line, last.point) : null;
-  return (
-    <>
-      <KeepAwake />
-      {back && <Notice danger>{`${t.offRoute}. ${t.wayBack(t.km(back.metres), compass(back.bearing))}`}</Notice>}
-      {late && <Notice danger>{t.darkWarning}</Notice>}
-      <View style={s.row}>
-        <Stat label={t.left} value={t.km(metres)} />
-        {left && <Stat label={t.climbLeft} value={t.metres(left.climb)} />}
-        {arrival && <Stat label={t.arrive} value={arrival.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} />}
-      </View>
-      {route.profile && <ProfileChart profile={route.profile} at={along} onScrub={onScrub} />}
-      {last ? (
-        <Text selectable style={s.caption}>
-          {`${t.position}: ${formatLatLng(last.point)}\n${t.grid}: ${formatItm(last.point)}`}
-        </Text>
-      ) : <Text style={s.caption}>{t.waitingGps}</Text>}
-      <Button label={t.stop} kind="danger" onPress={onStop} />
-    </>
-  );
-}
-
 const styles = StyleSheet.create({
-  top: { position: 'absolute', end: 12, gap: 8, alignItems: 'flex-end' },
-  chipOn: { backgroundColor: C.action },
-  chip: {
-    minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: C.card, justifyContent: 'center',
-    shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 6, shadowOffset: { width: 0, height: 2 },
-  },
+  // One column down the far edge: SOS, zoom, position, plan.
+  actions: { position: 'absolute', bottom: 12, end: 12, alignItems: 'flex-end', gap: 8 },
   sheet: {
-    backgroundColor: C.card, paddingHorizontal: 16, paddingTop: 16, maxHeight: '55%',
-    borderTopWidth: 1, borderTopColor: C.line,
+    backgroundColor: C.sheet, paddingHorizontal: 16, paddingTop: 16, maxHeight: '55%',
+    borderTopLeftRadius: 20, borderTopRightRadius: 20, ...SHADOW,
   },
 });

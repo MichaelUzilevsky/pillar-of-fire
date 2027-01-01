@@ -80,6 +80,7 @@ def pack(tmp_path_factory):
     contours = dem.write_contours(grid, work / "layers" / "contours.geojsonl", (35.4, 31.4, 35.6, 31.6))
     build.build_map(work / "layers", out / "map.pmtiles")
     (out / "areas.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": layers.hazards}))
+    build.write_places(layers, out / "pois.geojson")
     build.build_routing(work / "test.osm.pbf", work, out / "elevation", out / "routing.tar")
     build.write_manifest(out)
     dem.LATS, dem.LONS = saved
@@ -105,6 +106,12 @@ def test_labels_only_use_characters_in_the_fonts(pack):
 def test_warning_areas(pack):
     areas = json.loads((pack["out"] / "areas.geojson").read_text())["features"]
     assert {a["properties"]["kind"] for a in areas} == {"firing_zone", "reserve"}
+
+
+def test_places_for_the_app(pack):
+    found = json.loads((pack["out"] / "pois.geojson").read_text())["features"]
+    # The peak is on the map but is not something to plan around.
+    assert [(f["properties"]["class"], f["properties"]["name"]) for f in found] == [("spring", "עין בדיקה")]
 
 
 def test_contours_sit_at_their_height(pack):
@@ -163,7 +170,7 @@ def test_difficulty_limit_avoids_the_harder_trail(pack):
 def test_manifest_lists_every_file(pack):
     manifest = json.loads((pack["out"] / "manifest.json").read_text())
     assert {f["path"] for f in manifest["files"]} == {
-        "map.pmtiles", "routing.tar", "areas.geojson", "elevation/N31/N31E035.hgt.gz"}
+        "map.pmtiles", "routing.tar", "areas.geojson", "pois.geojson", "elevation/N31/N31E035.hgt.gz"}
     assert all(len(f["sha256"]) == 64 for f in manifest["files"])
 
 

@@ -1,6 +1,8 @@
 import valhalla from '../../modules/valhalla';
+import { difficultyStats, type Difficulty } from '../core/difficulty';
 import type { Profile } from '../core/elevation';
-import { decodePolyline6, sampleLine, type LngLat } from '../core/geo';
+import { wayTypes, type Way } from '../core/waytypes';
+import { decodePolyline6, lineLength, sampleLine, type LngLat } from '../core/geo';
 import { installedPack, packDir, packFile } from './pack';
 
 export class NoRouteError extends Error {}
@@ -49,7 +51,7 @@ export function parseRoute(text: string): LngLat[] {
 }
 
 /** A trail route between two points: on the phone when the pack is installed, online otherwise. */
-export async function routeBetween(from: LngLat, to: LngLat, maxDifficulty = 4): Promise<LngLat[]> {
+export async function routeBetween(from: LngLat, to: LngLat, maxDifficulty: number): Promise<LngLat[]> {
   const request = routeRequest(from, to, maxDifficulty);
   if (await openLocal()) return parseRoute(await valhalla!.route(request));
   let text: string;
@@ -72,4 +74,27 @@ export async function profileOf(line: LngLat[]): Promise<Profile | null> {
   const height = answer?.height as (number | null)[] | undefined;
   if (!height || height.length !== points.length || height.some((h) => h === null)) return null;
   return { at, height: height as number[] };
+}
+
+/** The height at one point, or null without the offline map. */
+export async function heightOf(point: LngLat): Promise<number | null> {
+  if (!(await openLocal())) return null;
+  const answer = JSON.parse(await valhalla!.height(JSON.stringify({ shape: [toLocation(point)] })));
+  return answer?.height?.[0] ?? null;
+}
+
+export type Analysis = { difficulty: Difficulty | 'none'; ways: Way[] };
+
+/** Trail grade and ground underfoot along a line. Null offline without a pack. */
+export async function analyse(line: LngLat[]): Promise<Analysis | null> {
+  if (line.length < 2 || !(await openLocal())) return null;
+  const answer = JSON.parse(await valhalla!.traceAttributes(JSON.stringify({
+    shape: line.map(toLocation),
+    costing: 'pedestrian',
+    costing_options: { pedestrian: { max_hiking_difficulty: 6 } },
+    shape_match: 'map_snap',
+    filters: { attributes: ['edge.length', 'edge.sac_scale', 'edge.surface', 'edge.use'], action: 'include' },
+  })));
+  if (!answer?.edges) throw new Error(answer?.error ?? answer?.message ?? 'no match');
+  return { difficulty: difficultyStats(answer) ?? 'none', ways: wayTypes(answer.edges, lineLength(line)) };
 }

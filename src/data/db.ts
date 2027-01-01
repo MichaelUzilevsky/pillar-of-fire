@@ -45,6 +45,19 @@ export function trackPoints(track: number): TrackPoint[] {
     .map((r) => ({ point: [r.lng, r.lat], time: r.time, ...(r.alt === null ? {} : { ele: r.alt }) }));
 }
 
+export type Recorded = { id: number; started: number; ended: number; points: number };
+
+/** Finished hikes, newest first. */
+export const recordedTracks = (): Recorded[] =>
+  db.getAllSync<Recorded>(
+    `SELECT t.id, t.started, t.ended, COUNT(f.time) AS points FROM tracks t JOIN fixes f ON f.track = t.id
+     WHERE t.ended IS NOT NULL GROUP BY t.id HAVING points > 1 ORDER BY t.started DESC`);
+
+export function deleteTrack(id: number): void {
+  db.runSync('DELETE FROM fixes WHERE track = ?', [id]);
+  db.runSync('DELETE FROM tracks WHERE id = ?', [id]);
+}
+
 /** How GPS behaved with the screen locked: number of positions and the longest silence, in seconds. */
 export function lockedStats(track: number): { fixes: number; gap: number } {
   const times = db

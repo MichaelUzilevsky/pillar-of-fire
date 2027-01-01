@@ -2,21 +2,38 @@ import type { LayerSpecification, StyleSpecification } from '@maplibre/maplibre-
 
 export type MapFiles = { map: string; terrain: string; glyphs: string };
 
-const label = (language: 'he' | 'en') => ['coalesce', ['get', language === 'he' ? 'name' : 'name_en'], ['get', 'name']];
+export type Labels = 'he' | 'en' | 'both';
+export type Layers = { hills: boolean; zones: boolean; camps: boolean; water: boolean };
+export type Look = { labels: Labels; layers: Layers; night?: boolean };
+export const DEFAULT_LAYERS: Layers = { hills: true, zones: true, camps: true, water: true };
+
+/** Repeated along the edge of a firing zone. Map text, so it follows the map's language. */
+const ZONE = { he: 'שטח אש', en: 'Firing zone', both: 'שטח אש · Firing zone' };
+
+// Mapped taps and shops can be planned around; natural sources can't until you have seen them.
+const TAPS = ['drinking_water', 'water_tap'];
+const NATURAL = ['spring', 'well', 'cistern'];
+const isClass = (classes: string[]) => ['match', ['get', 'class'], classes, true, false];
+const undrinkable = ['==', ['get', 'drinkable'], 'no'];
+
+const one = (language: 'he' | 'en') => ['coalesce', ['get', language === 'he' ? 'name' : 'name_en'], ['get', 'name']];
+const label = (labels: Labels) => (labels !== 'both' ? one(labels)
+  : ['case', ['all', ['has', 'name'], ['has', 'name_en'], ['!=', ['get', 'name'], ['get', 'name_en']]],
+    ['concat', ['get', 'name'], '\n', ['get', 'name_en']], one('he')]);
 const FONT = ['Noto Sans Regular'];
 const BOLD = ['Noto Sans Medium'];
 const zoom = (...stops: number[]) => ['interpolate', ['exponential', 1.5], ['zoom'], ...stops];
 
 export const COLOURS = {
-  paper: '#f6f3ea', ink: '#22302b', halo: '#fbfaf5', route: '#d6249f',
+  paper: '#f5f3ec', ink: '#22302b', halo: '#fbfaf5', route: '#3a4f0b', routeNight: '#b8d957', accent: '#ee6b17',
   red: '#d3322b', blue: '#1f62c9', green: '#1f8a3b', black: '#1c1c1c',
   orange: '#e57e0f', purple: '#8141b5', yellow: '#d9ab00', brown: '#85592f', other: '#a0522d',
 };
 
 /** A hiking map: painted trail colours on top, roads quiet underneath, warning areas always visible. */
-export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecification {
+export function pillarStyle(files: MapFiles, { labels, layers: show, night }: Look): StyleSpecification {
   const text = (size: unknown, colour: string = COLOURS.ink) => ({
-    layout: { 'text-field': label(language), 'text-font': FONT, 'text-size': size, 'text-max-width': 8 },
+    layout: { 'text-field': label(labels), 'text-font': FONT, 'text-size': size, 'text-max-width': 8 },
     paint: { 'text-color': colour, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.6 },
   });
   const from = (layer: string) => ({ source: 'map', 'source-layer': layer });
@@ -67,7 +84,7 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
     { id: 'building', type: 'fill', ...from('buildings'), minzoom: 14, paint: { 'fill-color': '#cfc6ba' } },
     {
       id: 'reserve-edge', type: 'line', ...from('reserves'), minzoom: 9,
-      paint: { 'line-color': '#4f8a3c', 'line-width': 1.2, 'line-opacity': 0.7 },
+      paint: { 'line-color': '#4f8a3c', 'line-width': 1.4, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
     },
     {
       id: 'military-fill', type: 'fill', ...from('military'),
@@ -76,6 +93,11 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
     {
       id: 'military-edge', type: 'line', ...from('military'),
       paint: { 'line-color': '#c62828', 'line-width': zoom(8, 0.8, 14, 2), 'line-dasharray': [3, 2] },
+    },
+    // Hatching marks firing zones apart from other military land, also for eyes that can't tell red from green.
+    {
+      id: 'zone-hatch', type: 'fill', ...from('military'), filter: ['==', ['get', 'class'], 'firing_zone'],
+      paint: { 'fill-pattern': 'hatch' },
     },
     {
       id: 'road-edge', type: 'line', ...from('roads'),
@@ -155,15 +177,25 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
       id: 'military-label', type: 'symbol', ...from('military'), minzoom: 10, ...text(11, '#a01818'),
     },
     {
+      id: 'zone-edge-label', type: 'symbol', ...from('military'), minzoom: 11, filter: ['==', ['get', 'class'], 'firing_zone'],
+      layout: {
+        'symbol-placement': 'line', 'symbol-spacing': 220, 'text-field': ZONE[labels], 'text-font': BOLD,
+        'text-size': 11, 'text-offset': [0, 0.9],
+      },
+      paint: { 'text-color': '#b53521', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.4 },
+    },
+    {
       id: 'reserve-label', type: 'symbol', ...from('reserves'), minzoom: 11, ...text(11, '#37692a'),
     },
     {
       id: 'poi-dot', type: 'circle', ...from('pois'),
+      // Water and camps have symbols of their own.
+      filter: ['!', isClass([...TAPS, ...NATURAL, 'shop', 'camp_site'])],
       paint: {
         'circle-radius': zoom(10, 2.5, 16, 6), 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.4,
         'circle-color': ['match', ['get', 'class'],
-          ['spring', 'drinking_water', 'water_tap', 'well', 'cistern', 'waterfall'], '#1a78c2',
-          ['camp_site', 'shelter', 'picnic_site'], '#2e7d32',
+          ['waterfall'], '#1971c2',
+          ['shelter', 'picnic_site'], '#4f6814',
           ['hospital', 'clinic'], '#c62828',
           'peak', '#6d4c2b', '#6f6a60'],
       },
@@ -173,9 +205,21 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
       layout: {
         ...text(11).layout, 'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-optional': true,
         'text-field': ['case', ['all', ['==', ['get', 'class'], 'peak'], ['has', 'ele']],
-          ['concat', ['coalesce', label(language), ''], '\n', ['to-string', ['get', 'ele']]], label(language)],
+          ['concat', ['coalesce', label(labels), ''], '\n', ['to-string', ['get', 'ele']]], label(labels)],
       },
       paint: text(11).paint,
+    },
+    {
+      id: 'water-unverified', type: 'symbol', ...from('pois'), minzoom: 10, filter: ['any', isClass(NATURAL), ['all', isClass([...TAPS, 'shop']), undrinkable]],
+      layout: { 'icon-image': 'water-unverified', 'icon-size': zoom(10, 0.6, 14, 1), 'icon-padding': 0 },
+    },
+    {
+      id: 'water-sure', type: 'symbol', ...from('pois'), minzoom: 10, filter: ['all', isClass([...TAPS, 'shop']), ['!', undrinkable]],
+      layout: { 'icon-image': 'water-sure', 'icon-size': zoom(10, 0.6, 14, 1), 'icon-padding': 0 },
+    },
+    {
+      id: 'camp', type: 'symbol', ...from('pois'), minzoom: 10, filter: isClass(['camp_site']),
+      layout: { 'icon-image': 'camp', 'icon-size': zoom(10, 0.6, 14, 1), 'icon-padding': 0 },
     },
     {
       id: 'place', type: 'symbol', ...from('places'),
@@ -189,6 +233,14 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
     },
   ] as unknown as LayerSpecification[];
 
+  const hidden = new Set([
+    ...(show.hills ? [] : ['hills']),
+    ...(show.zones ? [] : ['military-fill', 'military-edge', 'military-label', 'zone-hatch', 'zone-edge-label']),
+    ...(show.camps ? [] : ['camp']),
+    ...(show.water ? [] : ['water-sure', 'water-unverified']),
+  ]);
+  const shown = layers.filter((l) => !hidden.has(l.id));
+
   return {
     version: 8,
     glyphs: files.glyphs,
@@ -196,6 +248,17 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
       map: { type: 'vector', url: files.map },
       terrain: { type: 'raster-dem', url: files.terrain, encoding: 'terrarium', tileSize: 512 },
     },
-    layers,
+    layers: night ? shown.map(dim) : shown,
   };
+}
+
+/** Night maps keep every colour's meaning and only turn the ground and labels dark. */
+function dim(layer: LayerSpecification): LayerSpecification {
+  if (layer.id === 'paper') return { ...layer, paint: { 'background-color': '#14181a' } } as LayerSpecification;
+  if (layer.id === 'land') return { ...layer, paint: { 'fill-color': '#1d2422', 'fill-opacity': 0.9 } } as LayerSpecification;
+  // Symbols and the red zone edge keep their own colours at night.
+  if (layer.type === 'symbol' && layer.layout?.['text-field'] && layer.id !== 'zone-edge-label') {
+    return { ...layer, paint: { ...layer.paint, 'text-color': '#e6e9e7', 'text-halo-color': '#14181a' } } as LayerSpecification;
+  }
+  return layer;
 }

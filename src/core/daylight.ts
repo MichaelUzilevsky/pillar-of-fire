@@ -5,7 +5,10 @@ export type Daylight = { sunrise: Date; sunset: Date; dark: Date };
 
 /** Sunrise, sunset and the end of usable light at a place on a given day. */
 export function daylight(day: Date, [lng, lat]: LngLat): Daylight {
-  const t = getTimes(day, lat, lng);
+  // Asked for at noon: late in the evening the library answers for the following day.
+  const noon = new Date(day);
+  noon.setHours(12, 0, 0, 0);
+  const t = getTimes(noon, lat, lng);
   return { sunrise: t.sunrise!, sunset: t.sunset!, dark: t.dusk! };
 }
 
