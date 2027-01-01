@@ -20,6 +20,9 @@ const config: ExpoConfig = {
       NSLocationWhenInUseUsageDescription: locationUse,
       NSLocationAlwaysAndWhenInUseUsageDescription: locationUse,
       ITSAppUsesNonExemptEncryption: false,
+      // Shows the app's folder in the Files app, so trek backups can be copied off the phone.
+      UIFileSharingEnabled: true,
+      LSSupportsOpeningDocumentsInPlace: true,
     },
   },
   android: { package: settings.bundleId },

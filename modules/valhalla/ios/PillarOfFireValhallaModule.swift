@@ -38,6 +38,11 @@ public final class PillarOfFireValhallaModule: Module {
       return router.height(request)
     }.runOnQueue(queue)
 
+    AsyncFunction("traceAttributes") { (request: String) -> String in
+      guard let router = self.router else { throw RouterNotOpenException() }
+      return router.traceAttributes(request)
+    }.runOnQueue(queue)
+
     AsyncFunction("close") {
       self.router?.close()
       self.router = nil

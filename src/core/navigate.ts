@@ -1,5 +1,5 @@
 import { climbAndDescent, remainingProfile, smoothHeights, type Profile } from './elevation';
-import { bearing, cumulative, pointAt, snapToLine, type LngLat } from './geo';
+import { bearing, cumulative, distance, pointAt, snapToLine, type LngLat } from './geo';
 import { walkingMinutes, type Walker } from './walktime';
 
 export type Fix = { point: LngLat; accuracy: number; time: number };
@@ -27,6 +27,7 @@ const CONFIRM_MS = 10_000;
 const CONFIRM_FIXES = 3;
 const MAX_ACCURACY_M = 60;
 const ARRIVE_M = 30;
+const TRAIL_REACH_M = 40;
 
 /**
  * Follow the route one GPS fix at a time.
@@ -107,4 +108,9 @@ export function wayBack(line: LngLat[], point: LngLat): { to: LngLat; metres: nu
   const snap = snapToLine(line, cum, point)!;
   const to = pointAt(line, cum, snap.along);
   return { to, metres: snap.offset, bearing: bearing(point, to) };
+}
+
+/** The router starts at the nearest trail, which can be far from the walker: then there is no trail under their feet. */
+export function reachesPosition(from: LngLat, routed: LngLat[]): boolean {
+  return routed.length > 0 && distance(from, routed[0]) <= TRAIL_REACH_M;
 }

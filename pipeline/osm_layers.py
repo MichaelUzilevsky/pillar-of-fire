@@ -46,6 +46,10 @@ POIS = {
     ("amenity", "parking"): ("parking", 14), ("highway", "bus_stop"): ("bus_stop", 14),
     ("amenity", "hospital"): ("hospital", 12), ("amenity", "clinic"): ("clinic", 13),
 }
+# What the app lists beside a route. It reads these from their own file, not from the map tiles.
+TRIP_CLASSES = {"spring", "drinking_water", "water_tap", "well", "cistern",
+                "camp_site", "shelter", "viewpoint", "shop", "picnic_site"}
+TRIP_PROPS = ("class", "name", "name_en", "drinkable", "intermittent", "seasonal")
 PLACES = {"city": 5, "town": 8, "village": 10, "suburb": 12, "hamlet": 11, "locality": 13}
 
 
@@ -147,6 +151,7 @@ class Layers(osmium.SimpleHandler):
         self.geo = osmium.geom.WKBFactory()
         self.files = {n: open(Path(out_dir) / f"{n}.geojsonl", "w") for n in LAYERS}
         self.hazards = []
+        self.trip_places = []
         self.counts = defaultdict(int)
         self.trail_km = 0.0
         self.skipped_areas = 0
@@ -173,10 +178,14 @@ class Layers(osmium.SimpleHandler):
                     ele = round(float(ele))
                 except ValueError:
                     ele = None
-                self.emit("pois", geometry, {
+                props = {
                     "class": cls, "ele": ele, "seasonal": tags.get("seasonal"),
                     "intermittent": tags.get("intermittent"),
-                    "drinkable": tags.get("drinking_water"), **names(tags)}, zoom)
+                    "drinkable": tags.get("drinking_water"), **names(tags)}
+                self.emit("pois", geometry, props, zoom)
+                if cls in TRIP_CLASSES:
+                    kept = {k: props[k] for k in TRIP_PROPS if props.get(k) is not None}
+                    self.trip_places.append({"type": "Feature", "geometry": geometry, "properties": kept})
                 break
 
     def node(self, n):

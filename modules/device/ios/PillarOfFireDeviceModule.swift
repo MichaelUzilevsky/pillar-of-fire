@@ -28,6 +28,19 @@ public final class PillarOfFireDeviceModule: Module {
       self.voice.say(title + ". " + body, language: language)
     }.runOnQueue(.main)
 
+    /// A local notification at a later time. Asking again with the same id replaces it.
+    AsyncFunction("remind") { (id: String, title: String, body: String, atMs: Double) in
+      let seconds = atMs / 1000 - Date().timeIntervalSince1970
+      guard seconds > 0 else { return }
+      let content = UNMutableNotificationContent()
+      content.title = title
+      content.body = body
+      content.sound = .default
+      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
+      UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    }
+
     /// When a free Apple account's install stops opening. Nil for App Store installs.
     Function("installExpiry") { () -> Double? in
       guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),

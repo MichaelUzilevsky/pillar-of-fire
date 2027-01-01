@@ -4,6 +4,7 @@ type Native = {
   open(tilesUri: string, elevationUri: string): Promise<void>;
   route(request: string): Promise<string>;
   height(request: string): Promise<string>;
+  traceAttributes(request: string): Promise<string>;
   close(): Promise<void>;
 };
 

@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import device from '../modules/device';
 import { climbStats } from '../src/core/elevation';
 import { lineLength, type LngLat } from '../src/core/geo';
+import { DEFAULT_PREFS } from '../src/core/prefs';
 import { load, lockedStats, save } from '../src/data/db';
 import { installedPack, installPack, PackError, type Progress } from '../src/data/pack';
 import { profileOf, routeBetween } from '../src/data/router';
@@ -72,7 +73,7 @@ export default function ChecksScreen({ packUrl, onPackUrl, onClose }: {
     try {
       if (await isOnline()) return setRouteTest({ ok: false, text: t.step2Online });
       const started = Date.now();
-      const line = await routeBetween(MASADA_FOOT, MASADA_TOP);
+      const line = await routeBetween(MASADA_FOOT, MASADA_TOP, DEFAULT_PREFS.maxDifficulty);
       const profile = await profileOf(line);
       if (!profile) return setRouteTest({ ok: false, text: `${t.step2Fail}: ${t.noHeights}` });
       const ms = Date.now() - started;

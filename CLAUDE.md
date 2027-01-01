@@ -10,12 +10,17 @@ Step 1 (prove the risky parts) compiles and runs in the iOS Simulator (2027-01-0
 built and published, downloads, draws, and routes with heights on the device. It installs and opens on the iPhone (free Personal Team); the three checks are **not done yet**.
 Repo: https://github.com/MichaelUzilevsky/pillar-of-fire
 
-Next, in order:
-1. `npm run phone` renews the install (stops opening after 7 days).
-2. The three checks on the app's Offline maps screen: map, Masada route, GPS with the screen locked.
+The plan's iPhone features are written (2027-01-01): saved treks and GPX import, day stages, water and dry
+stretches, forecast, IMS warnings, daylight, emergency card, way back. Checked in the Simulator with a small
+synthetic pack; picking a file in GPX import, sharing with friends and battery saver are not checked.
 
-Then: saved trek list and GPX import; day stages, campsites, water and dry stretches; weather (Open-Meteo, IMS
-feeds) and daylight per day; TestFlight for friends; Android.
+Next, in order:
+1. Push, run the "Israel map pack" workflow (adds `pois.geojson`), then "Download again" in the app.
+2. `npm run phone` renews the install (stops opening after 7 days).
+3. The three checks on the app's Offline maps screen: map, Masada route, GPS with the screen locked.
+
+Then: field fixes; TestFlight for friends (needs the paid Apple account); Android (the router and device
+modules are iOS-only).
 
 ## Decisions to keep
 

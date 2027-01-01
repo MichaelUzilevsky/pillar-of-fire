@@ -6,11 +6,13 @@ import type { Profile } from '../core/elevation';
 import { cumulative, type LngLat } from '../core/geo';
 import { follow, NAV_START, wayBack, type NavState } from '../core/navigate';
 import { speechLanguage, t } from '../i18n';
+import { loadPrefs } from './prefs';
 import { addFix, endTrack, load, save, startTrack, type StoredFix } from './db';
 
 const TASK = 'pillar-of-fire-gps';
 
-export type Route = { line: LngLat[]; profile: Profile | null };
+/** `dayEnds` are distances along the line where each day of a longer trek finishes. */
+export type Route = { line: LngLat[]; profile: Profile | null; dayEnds?: number[] };
 export type Session = { track: number; kind: 'hike' | 'gps-test'; nav: NavState; testAlertSent: boolean };
 export type Live = { session: Session; route: Route | null; last: StoredFix | null; offset: number };
 
@@ -109,15 +111,23 @@ export async function begin(kind: Session['kind'], route: Route | null): Promise
   return true;
 }
 
-const startGps = () =>
-  Location.startLocationUpdatesAsync(TASK, {
-    accuracy: Location.Accuracy.BestForNavigation,
-    distanceInterval: 5,
+const startGps = () => {
+  const saver = loadPrefs().batterySaver && current()?.session.kind === 'hike';
+  return Location.startLocationUpdatesAsync(TASK, {
+    accuracy: saver ? Location.Accuracy.High : Location.Accuracy.BestForNavigation,
+    // Fewer positions in battery saver: still enough to notice you have left the route.
+    distanceInterval: saver ? 20 : 5,
     activityType: Location.ActivityType.Fitness,
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,
     foregroundService: { notificationTitle: 'Pillar of Fire', notificationBody: t.position, killServiceOnDestroy: false },
   });
+};
+
+/** Applies a changed battery setting to a hike already under way. */
+export async function restartGps(): Promise<void> {
+  if (current()) await startGps();
+}
 
 /** On app start: carry on with a hike that was interrupted, for example by a phone restart. */
 export async function resume(): Promise<void> {

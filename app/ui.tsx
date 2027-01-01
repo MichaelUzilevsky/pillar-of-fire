@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { COLOURS } from '../map-style/style';
 import { heightAt, type Profile } from '../src/core/elevation';
@@ -27,7 +28,7 @@ export function Button(p: {
       ]}
     >
       {p.busy ? <ActivityIndicator color={filled ? '#fff' : C.ink} /> : (
-        <Text style={[s.buttonText, filled && { color: '#fff' }]}>{p.label}</Text>
+        <Text style={[s.buttonText, { textAlign: 'center' }, filled && { color: '#fff' }]}>{p.label}</Text>
       )}
     </Pressable>
   );
@@ -46,6 +47,59 @@ export function Notice({ children, danger }: { children: ReactNode; danger?: boo
   return (
     <View style={[s.notice, danger && { backgroundColor: C.dangerSoft, borderColor: C.danger }]}>
       <Text style={[s.body, danger && { color: '#7a1712' }]}>{children}</Text>
+    </View>
+  );
+}
+
+/** A full screen over the map, with a Close button. */
+export function Screen({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: C.card }}
+        contentContainerStyle={{ padding: 20, gap: 24, paddingBottom: insets.bottom + 32 }}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
+        <View style={{ gap: 12 }}>
+          {/* A row, so the button's flexGrow acts on width and not height. */}
+          <View style={{ flexDirection: 'row', alignSelf: 'flex-start' }}><Button label={t.close} onPress={onClose} /></View>
+          <Text style={s.title} accessibilityRole="header">{title}</Text>
+        </View>
+        {children}
+      </ScrollView>
+    </Modal>
+  );
+}
+
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={s.heading} accessibilityRole="header">{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+/** A value changed in steps with minus and plus. */
+export function Stepper({ label, value, onLess, onMore, less = '−', more = '+' }: {
+  label: string; value: string; onLess: () => void; onMore: () => void; less?: string; more?: string;
+}) {
+  const key = (sign: string, name: string, onPress: () => void) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${name}`} onPress={onPress}
+      style={({ pressed }) => [s.button, { flexGrow: 0, minWidth: 48 }, pressed && { opacity: 0.5 }]}>
+      <Text style={s.buttonText}>{sign}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={[s.row, { alignItems: 'center' }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={s.caption}>{label}</Text>
+        <Text style={s.buttonText}>{value}</Text>
+      </View>
+      {key(less, '−', onLess)}
+      {key(more, '+', onMore)}
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import valhalla from '../../modules/valhalla';
+import { difficultyStats, type Difficulty } from '../core/difficulty';
 import type { Profile } from '../core/elevation';
 import { decodePolyline6, sampleLine, type LngLat } from '../core/geo';
 import { installedPack, packDir, packFile } from './pack';
@@ -49,7 +50,7 @@ export function parseRoute(text: string): LngLat[] {
 }
 
 /** A trail route between two points: on the phone when the pack is installed, online otherwise. */
-export async function routeBetween(from: LngLat, to: LngLat, maxDifficulty = 4): Promise<LngLat[]> {
+export async function routeBetween(from: LngLat, to: LngLat, maxDifficulty: number): Promise<LngLat[]> {
   const request = routeRequest(from, to, maxDifficulty);
   if (await openLocal()) return parseRoute(await valhalla!.route(request));
   let text: string;
@@ -72,4 +73,18 @@ export async function profileOf(line: LngLat[]): Promise<Profile | null> {
   const height = answer?.height as (number | null)[] | undefined;
   if (!height || height.length !== points.length || height.some((h) => h === null)) return null;
   return { at, height: height as number[] };
+}
+
+/** The hardest mapped trail grade along a line. Null offline without a pack, or when nothing is graded. */
+export async function difficultyOf(line: LngLat[]): Promise<Difficulty | 'none' | null> {
+  if (line.length < 2 || !(await openLocal())) return null;
+  const answer = JSON.parse(await valhalla!.traceAttributes(JSON.stringify({
+    shape: line.map(toLocation),
+    costing: 'pedestrian',
+    costing_options: { pedestrian: { max_hiking_difficulty: 6 } },
+    shape_match: 'map_snap',
+    filters: { attributes: ['edge.length', 'edge.sac_scale'], action: 'include' },
+  })));
+  if (!answer?.edges) throw new Error(answer?.error ?? answer?.message ?? 'no match');
+  return difficultyStats(answer) ?? 'none';
 }

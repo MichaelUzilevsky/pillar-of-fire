@@ -98,6 +98,12 @@ def build_fonts(work, out, local=None):
     out.write_text(json.dumps(fonts))
 
 
+def write_places(layers, out):
+    """Water, campsites and shops for the app to list along a route."""
+    out.write_text(json.dumps({"type": "FeatureCollection", "features": layers.trip_places},
+                              ensure_ascii=False, separators=(",", ":")))
+
+
 def check_region(layers, grid):
     """Stop a bad pack from ever reaching a phone."""
     c = layers.counts
@@ -185,6 +191,7 @@ def main():
     build_map(a.work / "layers", a.out / "map.pmtiles")
     (a.out / "areas.geojson").write_text(json.dumps(
         {"type": "FeatureCollection", "features": layers.hazards}, ensure_ascii=False))
+    write_places(layers, a.out / "pois.geojson")
     build_routing(pbf, a.work, (a.out / "elevation").resolve(), (a.out / "routing.tar").resolve())
     check_routing(a.out / "routing.tar", a.out / "elevation")
     build_fonts(a.work, a.out / "fonts.json")
