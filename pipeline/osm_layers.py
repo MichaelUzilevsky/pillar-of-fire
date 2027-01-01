@@ -15,6 +15,7 @@ LAYERS = ["land", "water", "waterway", "reserves", "military", "roads", "trails"
 GLYPH_RANGES = [(0, 511), (1280, 1791), (8192, 8447), (64256, 64511)]
 
 TRAIL_COLOURS = {"red", "blue", "green", "black", "orange", "purple", "yellow", "brown"}
+LONG_NETWORKS = {"iwn", "nwn", "rwn"}
 
 LAND = {
     ("landuse", "forest"): "forest", ("natural", "wood"): "forest",
@@ -78,6 +79,34 @@ def trail_colour(tags):
     return None
 
 
+def second_stripe(tags, colour):
+    """The other painted colour of a two-colour marking, such as the Israel Trail's blue."""
+    parts = (tags.get("osmc:symbol") or "").strip().lower().split(":")
+    for part in parts[2:]:
+        stripe = part.removesuffix("_stripe")
+        if part.endswith("_stripe") and stripe in TRAIL_COLOURS and stripe != colour:
+            return stripe
+    return None
+
+
+def trail_props(painted, routes):
+    """One path's markings and names. A long-distance two-colour marking leads; the local one is kept."""
+    long = next((r for r in routes if r["network"] in LONG_NETWORKS), None)
+    marked = long if long and long["colour2"] else None
+    local = painted or next((r["colour"] for r in routes if r is not marked and r["colour"]), None)
+    colour = marked["colour"] if marked else local
+    ordered = sorted((r for r in routes if r.get("name")), key=lambda r: r["network"] not in LONG_NETWORKS)
+    named = list({r["name"]: r for r in ordered}.values())[:2]
+    return {
+        "colour": colour or "other",
+        "colour2": marked["colour2"] if marked else None,
+        "also": local if marked and local != colour else None,
+        "national": 1 if long else None,
+        "name": " · ".join(r["name"] for r in named) or None,
+        "name_en": " · ".join(r["name_en"] for r in named) or None,
+    }
+
+
 def military_kind(tags):
     """Areas a hiker must check before entering. None when the area isn't one."""
     if tags.get("military") in ("danger_area", "range", "training_area"):
@@ -103,8 +132,9 @@ class RouteRelations(osmium.SimpleHandler):
 
     def relation(self, r):
         if r.tags.get("type") == "route" and r.tags.get("route") in ("hiking", "foot"):
-            info = {"colour": trail_colour(r.tags), "network": r.tags.get("network"),
-                    **names(r.tags)}
+            colour = trail_colour(r.tags)
+            info = {"colour": colour, "colour2": second_stripe(r.tags, colour),
+                    "network": r.tags.get("network"), **names(r.tags)}
             for m in r.members:
                 if m.type == "w":
                     self.by_way[m.ref].append(info)
@@ -177,15 +207,11 @@ class Layers(osmium.SimpleHandler):
             self.emit("roads", geometry, {
                 "class": highway, "sac": w.tags.get("sac_scale"), **names(w.tags)}, ROADS[highway])
             routes = self.routes.get(w.id, [])
-            colour = trail_colour(w.tags) or next((r["colour"] for r in routes if r["colour"]), None)
-            if colour or routes:
-                best = next((r for r in routes if r.get("name")), {})
-                national = any(r.get("network") in ("nwn", "iwn") for r in routes)
-                self.emit("trails", geometry, {
-                    "colour": colour or "other", "national": 1 if national else None,
-                    "name": best.get("name"), "name_en": best.get("name_en")},
-                    8 if national else 10)
-                if colour:
+            painted = trail_colour(w.tags)
+            if painted or routes:
+                props = trail_props(painted, routes)
+                self.emit("trails", geometry, props, 8 if props["national"] else 10)
+                if props["colour"] != "other":
                     self.trail_km += osmium.geom.haversine_distance(w.nodes) / 1000
 
     def area(self, a):

@@ -1,8 +1,9 @@
 import {
-  Camera, GeoJSONSource, Layer, Map, UserLocation, type CameraRef, type PressEvent,
+  Camera, GeoJSONSource, Layer, Map, type CameraRef, type PressEvent,
 } from '@maplibre/maplibre-react-native';
 import { useKeepAwake } from 'expo-keep-awake';
 import { File, Paths } from 'expo-file-system';
+import * as Location from 'expo-location';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
@@ -18,14 +19,20 @@ import { remaining, wayBack } from '../src/core/navigate';
 import { DEFAULT_WALKER, learnFactor, movingMinutes, walkingMinutes, type Walker } from '../src/core/walktime';
 import { load, save, trackPoints } from '../src/data/db';
 import { cleanAddress, installedPack, packDir, packFile, warningAreas } from '../src/data/pack';
+import { useMyPosition } from '../src/data/position';
 import { NoRouteError, NoRouterError, profileOf, routeBetween } from '../src/data/router';
 import { begin, compass, current, finish, subscribe } from '../src/data/session';
 import { language, t } from '../src/i18n';
+import { MyPosition } from './MyPosition';
 import { Button, C, Notice, ProfileChart, s, Stat } from './ui';
 
 type Plan = { points: LngLat[]; segments: LngLat[][] };
 const EMPTY: Plan = { points: [], segments: [] };
 const ONLINE_FONTS = 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf';
+const FOLLOW_ZOOM = 15;
+
+/** Off, centred on me with north up, or centred on me and turning with the phone. */
+type Follow = 'off' | 'centre' | 'heading';
 
 export function joinSegments(segments: LngLat[][]): LngLat[] {
   return segments.flatMap((seg, i) => (i ? seg.slice(1) : seg));
@@ -76,7 +83,9 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [crossings, setCrossings] = useState<Crossing[] | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
-  const [tracking, setTracking] = useState(false);
+  const [follow, setFollow] = useState<Follow>('off');
+  const [located, setLocated] = useState(false);
+  const zoomNext = useRef(false);
   const [walker, setWalker] = useState<Walker>(() => load<Walker>('walker') ?? DEFAULT_WALKER);
   const [, redraw] = useState(0);
   useEffect(() => subscribe(() => redraw((n) => n + 1)), []);
@@ -87,6 +96,35 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
   const line = hiking ? hiking.route.line : planned;
   const shownProfile = hiking ? hiking.route.profile : profile;
   const cum = useMemo(() => cumulative(line), [line]);
+
+  const positionFailed = useCallback((e: unknown) => setMessage(`${t.error}: ${String(e)}`), []);
+  const me = useMyPosition(located, positionFailed);
+  useEffect(() => {
+    Location.getForegroundPermissionsAsync().then((p) => setLocated(p.granted), positionFailed);
+  }, [positionFailed]);
+
+  useEffect(() => {
+    if (follow === 'off' || !me) return;
+    camera.current?.easeTo({
+      center: me.point,
+      bearing: follow === 'heading' ? me.heading ?? 0 : 0,
+      ...(zoomNext.current && { zoom: FOLLOW_ZOOM }),
+      duration: 500,
+    });
+    zoomNext.current = false;
+  }, [follow, me?.point, me?.heading]);
+
+  const locate = async () => {
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) return setMessage(t.locationDenied);
+      setLocated(true);
+      zoomNext.current = follow === 'off';
+      setFollow(follow === 'centre' ? 'heading' : 'centre');
+    } catch (e) {
+      positionFailed(e);
+    }
+  };
 
   useEffect(() => {
     save('plan', plan);
@@ -135,8 +173,11 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
   const start = async () => {
     setBusy(true);
     try {
-      if (await begin('hike', { line: planned, profile })) setTracking(true);
-      else setMessage(t.locationDenied);
+      if (await begin('hike', { line: planned, profile })) {
+        setLocated(true);
+        zoomNext.current = true;
+        setFollow('centre');
+      } else setMessage(t.locationDenied);
     } catch (e) {
       setMessage(`${t.error}: ${String(e)}`);
     } finally {
@@ -152,7 +193,7 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
         onPress: async () => {
           const hike = current();
           const track = await finish();
-          setTracking(false);
+          setFollow('off');
           if (track === null) return;
           const points = trackPoints(track);
           const p = hike?.route?.profile;
@@ -183,6 +224,9 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
           style={{ flex: 1 }}
           mapStyle={mapStyle}
           onPress={addPoint}
+          onRegionWillChange={(e) => {
+            if (e.nativeEvent.userInteraction) setFollow('off');
+          }}
           onDidFailLoadingMap={() => setMessage(t.error)}
           logo={false}
           attributionPosition={{ top: insets.top + 8, left: 8 }}
@@ -193,10 +237,6 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
           <Camera
             ref={camera}
             initialViewState={{ center: line[0] ?? [35.1, 31.5], zoom: line.length ? 13 : 8 }}
-            trackUserLocation={tracking ? 'default' : undefined}
-            onTrackUserLocationChange={(e) => {
-              if (!e.nativeEvent.trackUserLocation) setTracking(false);
-            }}
           />
           {line.length > 1 && (
             <GeoJSONSource id="route" data={lineFeature(line)}>
@@ -221,7 +261,7 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
               }} />
             </GeoJSONSource>
           )}
-          {(tracking || hiking) && <UserLocation accuracy heading />}
+          {me && <MyPosition {...me} />}
         </Map>
       ) : (
         <View style={{ flex: 1, justifyContent: 'center', padding: 32 }}><Text style={s.heading}>{t.mapMissing}</Text></View>
@@ -231,6 +271,13 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
         <Pressable accessibilityRole="button" onPress={onOpenChecks} style={styles.chip}>
           <Text style={s.buttonText}>{t.offline}</Text>
         </Pressable>
+        {mapStyle && (
+          <Pressable accessibilityRole="button" onPress={locate} style={[styles.chip, follow !== 'off' && styles.chipOn]}>
+            <Text style={[s.buttonText, follow !== 'off' && { color: '#fff' }]}>
+              {follow === 'off' ? t.position : follow === 'centre' ? t.turnWithMe : t.northUp}
+            </Text>
+          </Pressable>
+        )}
       </View>
 
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
@@ -321,7 +368,8 @@ function Hiking({ live, walker, onStop, onScrub }: {
 }
 
 const styles = StyleSheet.create({
-  top: { position: 'absolute', end: 12 },
+  top: { position: 'absolute', end: 12, gap: 8, alignItems: 'flex-end' },
+  chipOn: { backgroundColor: C.action },
   chip: {
     minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: C.card, justifyContent: 'center',
     shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 6, shadowOffset: { width: 0, height: 2 },
