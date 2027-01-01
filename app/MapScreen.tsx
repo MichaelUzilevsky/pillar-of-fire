@@ -6,7 +6,7 @@ import { File, Paths } from 'expo-file-system';
 import * as Location from 'expo-location';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
+import { Alert, I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLOURS, pillarStyle } from '../map-style/style';
 import { daylightMargin } from '../src/core/daylight';
@@ -30,6 +30,12 @@ type Plan = { points: LngLat[]; segments: LngLat[][] };
 const EMPTY: Plan = { points: [], segments: [] };
 const ONLINE_FONTS = 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf';
 const FOLLOW_ZOOM = 15;
+
+// The map places its own controls and doesn't mirror them, unlike our buttons.
+const START = I18nManager.isRTL ? 'right' : 'left';
+const END = I18nManager.isRTL ? 'left' : 'right';
+const fromSide = (top: number, side: 'left' | 'right', gap: number) =>
+  (side === 'left' ? { top, left: gap } : { top, right: gap });
 
 /** Off, centred on me with north up, or centred on me and turning with the phone. */
 type Follow = 'off' | 'centre' | 'heading';
@@ -229,10 +235,10 @@ export default function MapScreen({ packUrl, onOpenChecks }: { packUrl: string; 
           }}
           onDidFailLoadingMap={() => setMessage(t.error)}
           logo={false}
-          attributionPosition={{ top: insets.top + 8, left: 8 }}
-          compassPosition={{ top: insets.top + 64, right: 12 }}
+          attributionPosition={fromSide(insets.top + 8, START, 8)}
+          compassPosition={fromSide(insets.top + 112, END, 12)}
           scaleBar
-          scaleBarPosition={{ top: insets.top + 8, left: 44 }}
+          scaleBarPosition={fromSide(insets.top + 8, START, 44)}
         >
           <Camera
             ref={camera}

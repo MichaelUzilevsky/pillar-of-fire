@@ -6,6 +6,7 @@ export const en = {
     return all < 60 ? `${all} min` : `${Math.floor(all / 60)}:${String(all % 60).padStart(2, '0')} h`;
   },
   offline: 'Offline maps',
+  language: 'Language',
   close: 'Close',
   planHint: 'Tap the map to start a route',
   planNext: 'Tap the next point',
@@ -104,6 +105,7 @@ export const he: Strings = {
     return all < 60 ? `${all} דק׳` : `${Math.floor(all / 60)}:${String(all % 60).padStart(2, '0')} ש׳`;
   },
   offline: 'מפות לא מקוונות',
+  language: 'שפה',
   close: 'סגירה',
   planHint: 'הקישו על המפה כדי להתחיל מסלול',
   planNext: 'הקישו על הנקודה הבאה',

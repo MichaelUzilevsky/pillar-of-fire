@@ -7,10 +7,13 @@ import { lineLength, type LngLat } from '../src/core/geo';
 import { load, lockedStats, save } from '../src/data/db';
 import { installedPack, installPack, PackError, type Progress } from '../src/data/pack';
 import { profileOf, routeBetween } from '../src/data/router';
+import type { Language } from '../src/core/language';
 import { begin, current, finish, subscribe } from '../src/data/session';
-import { language, t } from '../src/i18n';
+import { chooseLanguage, language, t } from '../src/i18n';
 import { Button, C, Notice, s } from './ui';
 
+// Each language is named in itself, so it can be found whichever one is showing.
+const LANGUAGES: [Language, string][] = [['en', 'English'], ['he', 'עברית']];
 const MASADA_FOOT: LngLat = [35.3635, 31.3125];
 const MASADA_TOP: LngLat = [35.354, 31.3157];
 const day = (d: Date) => d.toLocaleDateString(language === 'he' ? 'he-IL' : 'en-GB');
@@ -46,6 +49,10 @@ export default function ChecksScreen({ packUrl, onPackUrl, onClose }: {
   const gpsRunning = session?.kind === 'gps-test';
   const locked = gpsTrack === null ? null : lockedStats(gpsTrack);
   const expiry = device?.installExpiry() ?? null;
+
+  const pickLanguage = (next: Language) => {
+    if (next !== language) chooseLanguage(next).catch((e) => setPackError(`${t.error}: ${String(e)}`));
+  };
 
   const download = async () => {
     setPackError(null);
@@ -100,6 +107,13 @@ export default function ChecksScreen({ packUrl, onPackUrl, onClose }: {
         {/* A row, so the button's flexGrow acts on width and not height. */}
         <View style={{ flexDirection: 'row', alignSelf: 'flex-start' }}><Button label={t.close} disabled={!!progress} onPress={onClose} /></View>
         <Text style={s.title} accessibilityRole="header">{t.checksTitle}</Text>
+        <Text style={s.caption}>{t.language}</Text>
+        <View style={s.row}>
+          {LANGUAGES.map(([code, name]) => (
+            <Button key={code} label={name} kind={code === language ? 'main' : 'plain'} disabled={!!progress}
+              onPress={() => pickLanguage(code)} />
+          ))}
+        </View>
         <Text style={s.body}>
           {pack
             ? t.packReady(Math.round(pack.files.reduce((n, f) => n + f.size, 0) / 1e6), day(new Date(pack.built)))

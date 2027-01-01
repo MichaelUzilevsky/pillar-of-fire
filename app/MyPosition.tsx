@@ -1,4 +1,6 @@
+/// <reference path="../node_modules/@maplibre/maplibre-react-native/src/assets/png.d.ts" />
 import { GeoJSONSource, Images, Layer } from '@maplibre/maplibre-react-native';
+import headingIcon from '../node_modules/@maplibre/maplibre-react-native/src/assets/heading.png';
 import type { MyPosition as Position } from '../src/data/position';
 
 const BLUE = '#1a73e8';
@@ -9,7 +11,7 @@ export function MyPosition({ point, accuracy, heading }: Position) {
   const pixels = accuracy / (METRES_PER_PIXEL_AT_ZOOM_0 * Math.cos((point[1] * Math.PI) / 180));
   return (
     <>
-      <Images images={{ 'my-heading': require('../node_modules/@maplibre/maplibre-react-native/src/assets/heading.png') }} />
+      <Images images={{ 'my-heading': headingIcon }} />
       <GeoJSONSource id="me" data={{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: point } }}>
         <Layer key="me-accuracy" id="me-accuracy" type="circle" paint={{
           'circle-color': BLUE, 'circle-opacity': 0.15, 'circle-pitch-alignment': 'map',
