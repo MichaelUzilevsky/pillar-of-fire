@@ -6,15 +6,13 @@ Full plan: https://claude.ai/artifact/Acbrrnv1R3SUXdQbtGBKN9 (may need the owner
 
 ## Status
 
-Step 1 (prove the risky parts) is written but **has never been compiled or run on an iPhone**, and the real
-Israel pack **has never been built**. Passing: `npm test` (29), `npm run typecheck`, `pytest pipeline/tests` (10,
-on made-up terrain), Expo prebuild and JS bundling. Never run: `pod install`, any Swift or Objective-C++.
+Step 1 (prove the risky parts) compiles and runs in the iOS Simulator (2027-01-01): the real Israel pack is
+built and published, downloads, draws, and routes with heights on the device. It installs and opens on the iPhone (free Personal Team); the three checks are **not done yet**.
+Repo: https://github.com/MichaelUzilevsky/pillar-of-fire
 
 Next, in order:
-1. Run the "Israel map pack" workflow (needs a public GitHub repo). Real data may trip the limits in
-   `pipeline/build.py` `check_region`; look at the data before loosening a limit.
-2. `npm install && npm run phone`. Fix any pod, Swift or link errors.
-3. The three checks on the app's Offline maps screen: map, Masada route, GPS with the screen locked.
+1. `npm run phone` renews the install (stops opening after 7 days).
+2. The three checks on the app's Offline maps screen: map, Masada route, GPS with the screen locked.
 
 Then: saved trek list and GPX import; day stages, campsites, water and dry stretches; weather (Open-Meteo, IMS
 feeds) and daylight per day; TestFlight for friends; Android.

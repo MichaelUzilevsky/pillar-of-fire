@@ -122,10 +122,11 @@ def test_height_tile_is_the_right_way_up(pack):
 
 
 def test_map_has_every_layer(pack):
-    meta = subprocess.run([build.tool("pmtiles-show"), str(pack["out"] / "map.pmtiles")],
-                          capture_output=True, text=True).stdout
-    for layer in ("trails", "roads", "contours", "military", "reserves", "pois", "places"):
-        assert layer in meta
+    decoded = subprocess.run([build.tool("tippecanoe-decode"), str(pack["out"] / "map.pmtiles")],
+                             check=True, capture_output=True, text=True).stdout
+    meta = json.loads(json.loads(decoded)["properties"]["json"])
+    layers = {layer["id"] for layer in meta["vector_layers"]}
+    assert layers >= {"trails", "roads", "contours", "military", "reserves", "pois", "places"}
 
 
 def phone_actor(pack):
