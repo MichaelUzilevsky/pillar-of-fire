@@ -25,6 +25,10 @@ export function sliceProfile(p: Profile, from: number, to: number): Profile {
   };
 }
 
+/** Where today ends: the next day end still ahead, or the end of the route. */
+export const todayEnd = (dayEnds: number[] | undefined, along: number, total: number) =>
+  dayEnds?.find((end) => end > along + 30) ?? total;
+
 /** The furthest you can get from `from` within both daily limits. */
 function reach(p: Profile, heights: number[], from: number, limits: Limits): number {
   const total = p.at[p.at.length - 1];

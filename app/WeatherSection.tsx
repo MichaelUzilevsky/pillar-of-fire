@@ -1,26 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { distance, type LngLat } from '../src/core/geo';
-import { isStale, type DayWeather } from '../src/core/weather';
-import {
-  fetchForecast, fetchWarnings, savedForecast, savedWarnings, type Forecast,
-} from '../src/data/weather';
-import { language, t } from '../src/i18n';
+import { freshness } from '../src/core/freshness';
+import type { LngLat } from '../src/core/geo';
+import { warningWindow } from '../src/core/validity';
+import type { DayWeather } from '../src/core/weather';
+import { ltr, t } from '../src/i18n';
 import { dateTime, dayName } from '../src/i18n/format';
 import { Button, Notice, s, Section } from './ui';
+import { forecastFor, type useWeather } from './weatherData';
 
 const HOT_C = 32;
 /** The feed is normally rebuilt often; one this old may be stuck. */
 const OLD_FEED_MS = 48 * 3_600_000;
 const WET_MM = 1;
-/** A saved forecast point further than this from the day's route no longer describes it. */
-const SAME_PLACE_M = 5000;
 
-/** The saved forecast for a day, or undefined when nothing saved covers that date and place. */
-export function forecastFor(saved: Forecast | null, point: LngLat, day: string): DayWeather | undefined {
-  if (!saved) return undefined;
-  const i = saved.points.findIndex((p) => distance(p, point) < SAME_PLACE_M);
-  return saved.days[i]?.find((d) => d.date === day);
+function Age({ fetched }: { fetched: number }) {
+  const how = freshness(fetched, Date.now());
+  const ago = t.updatedAgo(Math.round((Date.now() - fetched) / 60_000));
+  if (how === 'unknown') return <Notice tone="warn">{`${t.unknownOffline}. ${t.updated(dateTime(fetched))}`}</Notice>;
+  return how === 'old' ? <Notice tone="warn">{ago}</Notice> : <Text style={s.caption}>{ago}</Text>;
 }
 
 function DayForecast({ weather }: { weather: DayWeather }) {
@@ -35,72 +32,49 @@ function DayForecast({ weather }: { weather: DayWeather }) {
           wind === null ? t.windUnknown : t.wind(Math.round(wind)),
         ].join(' · ')}
       </Text>
-      {feels !== null && feels >= HOT_C && <Notice danger>{t.hot(Math.round(feels))}</Notice>}
-      {rainMm !== null && rainMm >= WET_MM && <Notice danger>{t.wet}</Notice>}
+      {feels !== null && feels >= HOT_C && <Notice tone="warn">{t.hot(Math.round(feels))}</Notice>}
+      {rainMm !== null && rainMm >= WET_MM && <Notice tone="warn">{t.wet}</Notice>}
     </View>
   );
 }
 
-/** Forecast for each day and the official warnings, both marked with when they were fetched. */
-export function WeatherSection({ trekId, days, onSaved }: {
-  trekId: string; days: { date: string; point: LngLat }[]; onSaved: (forecast: Forecast) => void;
+/** Official warnings, then the forecast for each day, each marked with how old it is. */
+export function WeatherSection({ weather, days }: {
+  weather: ReturnType<typeof useWeather>; days: { date: string; point: LngLat }[];
 }) {
-  const [forecast, setForecast] = useState(() => savedForecast(trekId));
-  const [warnings, setWarnings] = useState(() => savedWarnings(language));
-  const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const update = useCallback(async () => {
-    setBusy(true);
-    setFailed(false);
-    const results = await Promise.allSettled([
-      days.length ? fetchForecast(trekId, days.map((d) => d.point)).then((next) => {
-        setForecast(next);
-        onSaved(next);
-      }) : Promise.resolve(),
-      fetchWarnings(language).then(setWarnings),
-    ]);
-    const errors = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
-    errors.forEach((e) => console.warn('weather', e));
-    setFailed(errors.length > 0);
-    setBusy(false);
-  }, [trekId, days, onSaved]);
-
-  // Once when opened, if what is saved is old or doesn't cover these days.
-  useEffect(() => {
-    const now = Date.now();
-    const covered = days.every((d) => forecastFor(forecast, d.point, d.date));
-    if (!covered || !forecast || isStale(forecast.fetched, now) || !warnings || isStale(warnings.fetched, now)) update();
-  }, [days.length]);
-
+  const { forecast, warnings, failed, busy, update } = weather;
+  // After a day without an update, neither "no warnings" nor a forecast can be relied on.
+  const known = freshness(warnings?.fetched ?? null, Date.now()) !== 'unknown';
   return (
     <>
+      <Section title={t.official}>
+        {!warnings && <Notice tone="warn">{t.warningsUnknown}</Notice>}
+        {warnings && <Age fetched={warnings.fetched} />}
+        {warnings?.published != null && <Text style={s.caption}>{t.issued(dateTime(warnings.published))}</Text>}
+        {warnings?.published != null && warnings.fetched - warnings.published > OLD_FEED_MS && (
+          <Notice tone="warn">{t.oldFeed}</Notice>
+        )}
+        {warnings && known && !warnings.items.length && <Text style={s.body}>{t.noWarnings}</Text>}
+        {warnings?.items.map((w) => {
+          const window = warningWindow(w.text);
+          const hours = window && t.validHours(window.day, ltr(`${window.from}–${window.until}`));
+          return <Notice key={`${w.title}${w.text}`} tone="danger">{[w.title, hours, w.text].filter(Boolean).join('\n')}</Notice>;
+        })}
+        <Text style={s.caption}>{t.floodNote}</Text>
+      </Section>
       <Section title={t.weather}>
-        {failed && <Notice danger>{t.weatherFailed}</Notice>}
-        {forecast ? <Text style={s.caption}>{t.updated(dateTime(forecast.fetched))}</Text>
-          : <Notice danger>{t.noForecast}</Notice>}
-        {forecast && isStale(forecast.fetched, Date.now()) && <Notice danger>{t.stale}</Notice>}
-        {forecast && days.map((day, i) => {
-          const weather = forecastFor(forecast, day.point, day.date);
+        {failed && <Notice tone="warn">{t.weatherFailed}</Notice>}
+        {forecast ? <Age fetched={forecast.fetched} /> : <Notice tone="warn">{t.noForecast}</Notice>}
+        {forecast && freshness(forecast.fetched, Date.now()) !== 'unknown' && days.map((day, i) => {
+          const on = forecastFor(forecast, day.point, day.date);
           return (
             <View key={day.date} style={{ gap: 4 }}>
               <Text style={s.buttonText}>{`${t.dayN(i + 1)} · ${dayName(day.date)}`}</Text>
-              {weather ? <DayForecast weather={weather} /> : <Text style={s.caption}>{t.beyondForecast}</Text>}
+              {on ? <DayForecast weather={on} /> : <Text style={s.caption}>{t.beyondForecast}</Text>}
             </View>
           );
         })}
         <Button label={t.refresh} busy={busy} onPress={update} />
-      </Section>
-      <Section title={t.official}>
-        {!warnings && <Notice danger>{t.warningsUnknown}</Notice>}
-        {warnings && <Text style={s.caption}>{t.updated(dateTime(warnings.fetched))}</Text>}
-        {warnings?.published != null && <Text style={s.caption}>{t.issued(dateTime(warnings.published))}</Text>}
-        {warnings && isStale(warnings.fetched, Date.now()) && <Notice danger>{t.staleWarnings}</Notice>}
-        {warnings?.published != null && warnings.fetched - warnings.published > OLD_FEED_MS && (
-          <Notice danger>{t.oldFeed}</Notice>
-        )}
-        {warnings && !warnings.items.length && <Text style={s.body}>{t.noWarnings}</Text>}
-        {warnings?.items.map((w) => <Notice key={`${w.title}${w.text}`} danger>{`${w.title}\n${w.text}`}</Notice>)}
       </Section>
     </>
   );

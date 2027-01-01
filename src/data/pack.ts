@@ -145,6 +145,14 @@ let places: { built: string; data: Place[] } | null = null;
 
 type PlaceFeature = { geometry: { coordinates: [number, number] }; properties: Omit<Place, 'id' | 'point'> & { class: PlaceClass } };
 
+export type SearchEntry = { name: string; name_en?: string; point: [number, number] };
+
+/** Towns, peaks and trails by name. Empty when no pack is installed or it predates this list. */
+export async function packSearch(): Promise<SearchEntry[]> {
+  if (!installedPack() || !packFile('search.json').exists) return [];
+  return JSON.parse(await packFile('search.json').text()) as SearchEntry[];
+}
+
 /** Water, campsites and the like. Null when no pack is installed, or it predates this list. */
 export async function packPlaces(): Promise<Place[] | null> {
   const pack = installedPack();

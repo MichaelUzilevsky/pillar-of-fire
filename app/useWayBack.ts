@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { distance, type LngLat } from '../src/core/geo';
 import { reachesPosition, wayBack } from '../src/core/navigate';
 import { routeBetween } from '../src/data/router';
-import type { Hike } from './HikePanel';
+import type { Hike } from './useHikeFacts';
 
 const MOVED_M = 50;
 

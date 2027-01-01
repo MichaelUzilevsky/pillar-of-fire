@@ -1,7 +1,17 @@
 import type { LngLat } from './geo';
 import { writeGpx, type GpxFile } from './gpx';
 
-export type Plan = { points: LngLat[]; segments: LngLat[][] };
+export type Plan = {
+  points: LngLat[];
+  segments: LngLat[][];
+  /** Which segments were drawn by hand across unmapped ground. */
+  off?: boolean[];
+  /** Overnight stops, as metres along the route. */
+  stops?: number[];
+};
+/** Water you stash yourself. Only a confirmed one counts as a source. */
+export type Cache = { id: string; point: LngLat; litres: number; date: string; confirmed: boolean };
+export type Pin = { id: string; point: LngLat; kind: 'trailhead' | 'bailout'; text: string };
 export type Trek = Plan & {
   id: string;
   name: string;
@@ -13,6 +23,8 @@ export type Trek = Plan & {
   stops: number[];
   /** Read from a file: its one long leg can't be undone, or the whole route would go. */
   imported?: boolean;
+  caches?: Cache[];
+  pins?: Pin[];
 };
 
 export const canUndo = (trek: Trek) => trek.points.length > (trek.imported ? 2 : 0);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { difficultyStats } from './difficulty';
 import type { Profile } from './elevation';
 import { emergencyText } from './emergency';
-import { endsAfter, reminderTime } from './expiry';
+import { endsAfter, reminderTimes } from './expiry';
 import { lineLength, type LngLat } from './geo';
 import { reachesPosition } from './navigate';
 import { readGpx } from './gpx';
@@ -64,9 +64,9 @@ describe('places along the route', () => {
     expect([dry.from, dry.to].map((d) => Math.round(d / 1000))).toEqual([2, 30]);
   });
   it('counts a source you checked recently, but not an old check', () => {
-    const recent = dryStretch(found, lineLength(line), { 'spring-20000': '2027-01-05' }, '2027-01-10');
+    const recent = dryStretch(found, lineLength(line), { 'spring-20000': { day: '2027-01-05', state: 'flowing' as const } }, '2027-01-10');
     expect(Math.round((recent.to - recent.from) / 1000)).toBe(18);
-    const old = dryStretch(found, lineLength(line), { 'spring-20000': '2026-11-01' }, '2027-01-10');
+    const old = dryStretch(found, lineLength(line), { 'spring-20000': { day: '2026-11-01', state: 'flowing' as const } }, '2027-01-10');
     expect(Math.round((old.to - old.from) / 1000)).toBe(28);
   });
   it('never counts a tap mapped as not drinkable', () => {
@@ -125,11 +125,12 @@ describe('preferences, difficulty, expiry and emergencies', () => {
   });
   it('knows when a trek outlasts the install', () => {
     const expiry = new Date(2027, 0, 8, 12).getTime();
-    expect(endsAfter(expiry, '2027-01-07', 1)).toBe(false);
+    expect(endsAfter(expiry, '2027-01-06', 1)).toBe(false);
+    expect(endsAfter(expiry, '2027-01-07', 1)).toBe(true);
     expect(endsAfter(expiry, '2027-01-07', 3)).toBe(true);
     expect(endsAfter(null, '2027-01-07', 3)).toBe(false);
-    expect(reminderTime(expiry, expiry - 5 * 86_400_000)).toBe(expiry - 86_400_000);
-    expect(reminderTime(expiry, expiry - 3_600_000)).toBeNull();
+    expect(reminderTimes(expiry, expiry - 5 * 86_400_000).map((r) => expiry - r.at)).toEqual([48 * 3_600_000, 12 * 3_600_000]);
+    expect(reminderTimes(expiry, expiry - 3_600_000)).toEqual([]);
   });
   it('writes both coordinate systems and a map link', () => {
     const text = emergencyText({ point: [35.2137, 31.7683], accuracy: 12, time: 0 }, {
@@ -166,6 +167,12 @@ describe('weather and warnings', () => {
     expect(feed.published).toBe(Date.parse('2026-12-31T23:35:00Z'));
     expect(parseWarnings('<rss><channel><title>Warnings</title></channel></rss>').items).toEqual([]);
     expect(() => parseWarnings('<html></html>')).toThrow();
+  });
+
+  it('reads Hebrew the service sends as character codes', () => {
+    const rss = `<rss><channel><item><title>&#1513;&#1497;&#1496;&#x5E4;&#x5D5;&#x5DF;</title>
+      <description>&lt;p&gt; &#1506;&#1491; 06:00&#xa0;&#1489;&#1506;&#1512;&#1489;&#1492; &lt;/p&gt;</description></item></channel></rss>`;
+    expect(parseWarnings(rss).items).toEqual([{ title: 'שיטפון', text: 'עד 06:00 בערבה' }]);
   });
   it('keeps a missing value unknown instead of calm', () => {
     const gaps = { daily: { ...answer.daily, precipitation_sum: [null, null], wind_speed_10m_max: [null, null], temperature_2m_max: [null, null] } };

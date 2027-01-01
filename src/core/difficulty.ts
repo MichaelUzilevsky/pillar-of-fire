@@ -15,3 +15,7 @@ export function difficultyStats(answer: { edges?: { length?: number; sac_scale?:
   }
   return hardest && total ? { hardest, mapped: graded / total } : null;
 }
+
+export type Level = 'easy' | 'moderate' | 'hard';
+/** SAC grades in everyday words: a walking path, a mountain path, anything exposed. */
+export const levelOf = (hardest: number): Level => (hardest >= 4 ? 'hard' : hardest >= 2 ? 'moderate' : 'easy');

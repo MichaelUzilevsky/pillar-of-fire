@@ -1,7 +1,10 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { packTreks, unpackTreks } from '../core/bundle';
 import { readGpx } from '../core/gpx';
-import type { Checks } from '../core/places';
+import { cleanChecks, type Check, type Checks, type WaterState } from '../core/places';
 import { trekFromGpx, trekToGpx, type Trek } from '../core/trek';
+import { dayKey } from '../core/weather';
 import { load, save } from './db';
 
 export const newId = () => `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
@@ -47,21 +50,48 @@ export function deleteTrek(id: string): void {
   if (file.exists) file.delete();
 }
 
-/** Asks for a GPX file and saves it as a trek. Null when you cancel; throws on an unreadable file. */
-export async function importGpx(): Promise<Trek | null> {
+const safeName = (name: string) => name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'pillar-of-fire';
+
+async function shareFile(file: File, mimeType: string, UTI: string): Promise<void> {
+  await Sharing.shareAsync(file.uri, { mimeType, UTI });
+}
+
+export async function shareGpx(name: string, gpx: string): Promise<void> {
+  const file = new File(Paths.cache, `${safeName(name)}.gpx`);
+  file.writeSync(gpx);
+  await shareFile(file, 'application/gpx+xml', 'com.topografix.gpx');
+}
+
+export async function shareBundle(name: string, treks: Trek[]): Promise<void> {
+  const file = new File(Paths.cache, `${safeName(name)}.trek.zip`);
+  file.writeSync(packTreks(treks));
+  await shareFile(file, 'application/zip', 'public.zip-archive');
+}
+
+/**
+ * Asks for a GPX or .trek.zip file and reads it without saving, so it can be looked at first.
+ * Null when you cancel; throws on a file that can't be read.
+ */
+export async function pickTreks(): Promise<Trek[] | null> {
   const picked = await File.pickFileAsync({});
   if (picked.canceled) return null;
   const file = picked.result;
-  const trek = trekFromGpx(readGpx(await file.text()), newId(), Date.now(), file.name.replace(/\.gpx$/i, ''));
-  saveTrek(trek);
-  return trek;
+  if (file.name.toLowerCase().endsWith('.zip')) {
+    const treks = unpackTreks(await file.bytes()).map((t) => ({ ...t, id: newId() }));
+    if (!treks.length) throw new Error('no-treks');
+    return treks;
+  }
+  const gpx = readGpx(await file.text());
+  const trek = trekFromGpx(gpx, newId(), Date.now(), file.name.replace(/\.gpx$/i, ''));
+  const pins = gpx.waypoints.map((w) => ({ id: newId(), point: w.point, kind: 'trailhead' as const, text: w.name }));
+  return [{ ...trek, pins }];
 }
 
-export const waterChecks = (): Checks => load<Checks>('water-checks') ?? {};
+export const waterChecks = (): Checks => cleanChecks(load<Record<string, string | Check>>('water-checks'));
 
-export function setWaterCheck(id: string, day: string | null): Checks {
+export function setWaterCheck(id: string, state: WaterState | null): Checks {
   const next = { ...waterChecks() };
-  if (day) next[id] = day;
+  if (state) next[id] = { day: dayKey(new Date()), state };
   else delete next[id];
   save('water-checks', next);
   return next;

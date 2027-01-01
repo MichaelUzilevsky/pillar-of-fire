@@ -44,7 +44,17 @@ export function parseForecast(answer: unknown): DayWeather[][] {
   });
 }
 
-const plain = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+/** The Hebrew feed is sent as plain ASCII, with every letter written as its character number. */
+const character = (code: string, hex: string | undefined, decimal: string | undefined): string => {
+  const point = parseInt(hex ?? decimal!, hex ? 16 : 10);
+  return point <= 0x10ffff ? String.fromCodePoint(point) : code;
+};
+
+const plain = (html: string) => html
+  .replace(/<[^>]*>/g, ' ')
+  .replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, character)
+  .replace(/\s+/g, ' ')
+  .trim();
 
 /** Reads the Israel Meteorological Service warnings feed. Throws when it isn't a feed at all. */
 export function parseWarnings(xml: string): WarningFeed {

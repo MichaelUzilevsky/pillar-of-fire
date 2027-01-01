@@ -1,6 +1,7 @@
 import AudioToolbox
 import AVFoundation
 import ExpoModulesCore
+import UIKit
 import UserNotifications
 
 /// Alerts that work with the screen locked and the silent switch on, without the paid
@@ -17,15 +18,26 @@ public final class PillarOfFireDeviceModule: Module {
       }
     }
 
-    AsyncFunction("alert") { (title: String, body: String, language: String) in
+    AsyncFunction("cue") { (title: String, body: String, language: String?, pattern: String?) in
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = body
-      content.sound = .default
+      // With no voice the notification still makes a sound.
+      content.sound = language == nil ? .default : nil
       UNUserNotificationCenter.current().add(
         UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-      AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-      self.voice.say(title + ". " + body, language: language)
+      if let pattern { Pulses.play(pattern) }
+      if let language { self.voice.say(title + ". " + body, language: language) }
+    }.runOnQueue(.main)
+
+    Function("battery") { () -> Double? in
+      UIDevice.current.isBatteryMonitoringEnabled = true
+      let level = UIDevice.current.batteryLevel
+      return level < 0 ? nil : Double(level)
+    }
+
+    AsyncFunction("copy") { (text: String) in
+      UIPasteboard.general.string = text
     }.runOnQueue(.main)
 
     /// A local notification at a later time. Asking again with the same id replaces it.
@@ -61,6 +73,24 @@ public final class PillarOfFireDeviceModule: Module {
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       try url.setResourceValues(values)
+    }
+  }
+}
+
+/// Vibration patterns told apart by count and spacing. Only the system vibration is used: finer
+/// haptics don't play while the phone is locked.
+private enum Pulses {
+  private static let patterns: [String: (count: Int, gap: Double)] = [
+    "off-route": (3, 0.5), "back": (2, 0.5), "water": (2, 0.4), "sunset": (2, 1.2), "zone": (3, 1.0),
+    "arrived": (2, 0.8), "test": (1, 0),
+  ]
+
+  static func play(_ name: String) {
+    guard let pattern = patterns[name] else { return }
+    for i in 0..<pattern.count {
+      DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * pattern.gap) {
+        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+      }
     }
   }
 }

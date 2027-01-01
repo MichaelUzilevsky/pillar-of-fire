@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
+import { climbStats } from '../src/core/elevation';
 import { lineLength } from '../src/core/geo';
 import { writeGpx } from '../src/core/gpx';
-import { trekLine, trekToGpx, type Trek } from '../src/core/trek';
+import { trekLine, type Trek } from '../src/core/trek';
 import { deleteTrack, recordedTracks, trackPoints } from '../src/data/db';
-import { shareGpx } from '../src/data/share';
-import { deleteTrek, importGpx, savedTreks } from '../src/data/treks';
+import { profileOf } from '../src/data/router';
+import { deleteTrek, pickTreks, savedTreks, saveTrek, shareBundle, shareGpx } from '../src/data/treks';
 import { t } from '../src/i18n';
-import { date, dateTime } from '../src/i18n/format';
-import { Button, Notice, s, Screen, Section } from './ui';
+import { dateTime } from '../src/i18n/format';
+import { TrackCard, TrekCard } from './TrekCards';
+import { Button, Choice, Notice, Page, s, Section } from './ui';
 
 const confirmDelete = (name: string, remove: () => void) =>
   Alert.alert(t.removeAsk(name), undefined, [
@@ -16,73 +18,102 @@ const confirmDelete = (name: string, remove: () => void) =>
     { text: t.remove, style: 'destructive', onPress: remove },
   ]);
 
-export function TreksScreen({ current, onOpen, onNew, onClose }: {
-  current: Trek; onOpen: (trek: Trek) => void; onNew: () => void; onClose: () => void;
+/** What is in a file, shown before anything is saved. */
+function Preview({ treks, onSave, onCancel }: { treks: Trek[]; onSave: () => void; onCancel: () => void }) {
+  const [climbs, setClimbs] = useState<Record<string, number>>({});
+  useEffect(() => {
+    // Heights missing from a file come from the terrain data.
+    treks.forEach((trek) => profileOf(trekLine(trek))
+      .then((p) => p && setClimbs((old) => ({ ...old, [trek.id]: climbStats(p).climb })))
+      .catch((e) => console.warn('preview climb', e)));
+  }, [treks]);
+  return (
+    <Section title={t.preview}>
+      {treks.map((trek) => {
+        const line = trekLine(trek);
+        const climb = climbs[trek.id] === undefined ? t.noClimb : `↑${t.metres(climbs[trek.id])}`;
+        return <Text key={trek.id} style={s.body}>{`${trek.name || t.untitled}\n${t.previewLine(t.km(lineLength(line)), line.length, climb)}`}</Text>;
+      })}
+      <View style={s.row}>
+        <Button label={t.cancel} onPress={onCancel} />
+        <Button label={t.saveImport} kind="main" onPress={onSave} />
+      </View>
+    </Section>
+  );
+}
+
+export function TreksScreen({ current, onOpen, onNew }: {
+  current: Trek; onOpen: (trek: Trek) => void; onNew: () => void;
 }) {
   const [treks, setTreks] = useState(savedTreks);
   const [tracks, setTracks] = useState(recordedTracks);
+  const [picked, setPicked] = useState<Trek[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<'saved' | 'recorded'>('saved');
 
-  const load = async () => {
+  const pick = async () => {
     setError(null);
     try {
-      const trek = await importGpx();
-      if (trek) onOpen(trek);
+      setPicked(await pickTreks());
     } catch (e) {
       console.warn('import', e);
       setError(t.importFailed);
     }
   };
-  const share = (name: string, gpx: string) => shareGpx(name, gpx).catch((e) => setError(`${t.error}: ${String(e)}`));
+  const share = (run: Promise<void>) => run.catch((e) => setError(`${t.error}: ${String(e)}`));
 
   return (
-    <Screen title={t.treks} onClose={onClose}>
+    <Page title={t.treks}>
       <View style={s.row}>
         <Button label={t.newTrek} kind="main" onPress={onNew} />
-        <Button label={t.importGpx} onPress={load} />
+        <Button label={t.importFile} onPress={pick} />
       </View>
-      {error && <Notice danger>{error}</Notice>}
-      <Section title={t.savedTreks}>
-        {!treks.length && <Text style={s.caption}>{t.noTreks}</Text>}
-        {treks.map((trek) => (
-          <View key={trek.id} style={{ gap: 6 }}>
-            <Text style={s.body}>
-              {`${trek.name || t.untitled} · ${t.km(lineLength(trekLine(trek)))} · ${date(new Date(trek.updated))}`}
-            </Text>
-            <View style={s.row}>
-              <Button label={t.open} kind={trek.id === current.id ? 'main' : 'plain'} onPress={() => onOpen(trek)} />
-              <Button label={t.share} onPress={() => share(trek.name || t.untitled, trekToGpx(trek))} />
-              <Button label={t.remove} onPress={() => confirmDelete(trek.name || t.untitled, () => {
-                deleteTrek(trek.id);
-                setTreks(savedTreks());
-                // The map would save it straight back, so it gets a fresh trek instead.
-                if (trek.id === current.id) onNew();
-              })} />
-            </View>
-          </View>
-        ))}
-      </Section>
-      <Section title={t.recorded}>
-        {!tracks.length && <Text style={s.caption}>{t.noRecorded}</Text>}
-        {tracks.map((track) => {
-          const name = dateTime(track.started);
-          return (
-            <View key={track.id} style={{ gap: 6 }}>
-              <Text style={s.body}>{`${name} · ${t.duration((track.ended - track.started) / 60_000)}`}</Text>
-              <View style={s.row}>
-                <Button label={t.share} onPress={() => {
+      {error && <Notice tone="danger">{error}</Notice>}
+      {picked && (
+        <Preview treks={picked} onCancel={() => setPicked(null)} onSave={() => {
+          picked.forEach(saveTrek);
+          setTreks(savedTreks());
+          setPicked(null);
+        }} />
+      )}
+      <Choice value={tab} options={[['saved', t.savedTreks], ['recorded', t.recorded]]} onChange={setTab} />
+      {tab === 'saved' && (
+        <View style={{ gap: 12 }}>
+          {!treks.length && <Text style={s.caption}>{t.noTreks}</Text>}
+          {treks.map((trek) => {
+            const name = trek.name || t.untitled;
+            return (
+              <TrekCard key={trek.id} trek={trek} current={trek.id === current.id} onOpen={() => onOpen(trek)}
+                onShare={() => share(shareBundle(name, [trek]))}
+                onRemove={() => confirmDelete(name, () => {
+                  deleteTrek(trek.id);
+                  setTreks(savedTreks());
+                  // The map would save it straight back, so it gets a fresh trek instead.
+                  if (trek.id === current.id) onNew();
+                })} />
+            );
+          })}
+        </View>
+      )}
+      {tab === 'recorded' && (
+        <View style={{ gap: 12 }}>
+          {!tracks.length && <Text style={s.caption}>{t.noRecorded}</Text>}
+          {tracks.map((track) => {
+            const name = dateTime(track.started);
+            return (
+              <TrackCard key={track.id} track={track}
+                onShare={() => {
                   const day = new Date(track.started).toISOString().slice(0, 10);
-                  share(`pillar-of-fire-${day}-${track.id}`, writeGpx(name, trackPoints(track.id)));
-                }} />
-                <Button label={t.remove} onPress={() => confirmDelete(name, () => {
+                  share(shareGpx(`pillar-of-fire-${day}-${track.id}`, writeGpx(name, trackPoints(track.id))));
+                }}
+                onRemove={() => confirmDelete(name, () => {
                   deleteTrack(track.id);
                   setTracks(recordedTracks());
                 })} />
-              </View>
-            </View>
-          );
-        })}
-      </Section>
-    </Screen>
+            );
+          })}
+        </View>
+      )}
+    </Page>
   );
 }

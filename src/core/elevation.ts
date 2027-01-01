@@ -77,3 +77,14 @@ export function remainingProfile(p: Profile, along: number): Profile {
   if (i < 0) return { at: [along], height: [p.height[p.height.length - 1]] };
   return { at: [along, ...p.at.slice(i)], height: [heightAt(p, along), ...p.height.slice(i)] };
 }
+
+export type Grade = 'gentle' | 'steep' | 'very-steep';
+/** The grade between two distances, in percent, signed: positive is uphill. */
+export function gradeAt(p: Profile, along: number, span = 45): number {
+  const total = p.at[p.at.length - 1];
+  const from = Math.max(0, along - span);
+  const to = Math.min(total, along + span);
+  return to > from ? ((heightAt(p, to) - heightAt(p, from)) / (to - from)) * 100 : 0;
+}
+export const gradeClass = (percent: number): Grade =>
+  (Math.abs(percent) >= 25 ? 'very-steep' : Math.abs(percent) >= 12 ? 'steep' : 'gentle');
