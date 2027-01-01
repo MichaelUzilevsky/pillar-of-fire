@@ -29,7 +29,8 @@ const config: ExpoConfig = {
   } as ExpoConfig['locales'],
   plugins: [
     '@maplibre/maplibre-react-native',
-    ['expo-localization', { supportsRTL: true, supportedLocales: ['en', 'he'] }],
+    // No supportsRTL here: it would be re-applied at every launch and undo the language picked in the app.
+    ['expo-localization', { supportedLocales: ['en', 'he'] }],
     ['expo-location', {
       locationWhenInUsePermission: locationUse,
       locationAlwaysAndWhenInUsePermission: locationUse,

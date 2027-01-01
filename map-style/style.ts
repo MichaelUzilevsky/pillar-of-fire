@@ -20,6 +20,9 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
     paint: { 'text-color': colour, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.6 },
   });
   const from = (layer: string) => ({ source: 'map', 'source-layer': layer });
+  const paint = (field: string) => ['match', ['get', field],
+    ...(['red', 'blue', 'green', 'black', 'orange', 'purple', 'yellow', 'brown'] as const).flatMap((c) => [c, COLOURS[c]]),
+    COLOURS.other];
 
   const layers = [
     { id: 'paper', type: 'background', paint: { 'background-color': COLOURS.paper } },
@@ -103,21 +106,34 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
       filter: ['match', ['get', 'class'], ['path', 'footway', 'bridleway', 'steps', 'cycleway'], true, false],
       paint: { 'line-color': '#6b5a40', 'line-width': zoom(12, 0.7, 16, 1.8), 'line-dasharray': [2, 1.5] },
     },
+    // Trails are drawn as they are painted in Israel: the colour between two white stripes.
+    {
+      id: 'trail-edge', type: 'line', ...from('trails'), minzoom: 12,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#6f6a60', 'line-width': zoom(12, 6, 16, 12), 'line-opacity': 0.6 },
+    },
     {
       id: 'trail-halo', type: 'line', ...from('trails'),
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#ffffff', 'line-width': zoom(9, 2, 13, 5, 16, 8), 'line-opacity': 0.75 },
+      paint: { 'line-color': '#ffffff', 'line-width': zoom(9, 2, 12, 5, 16, 10.5) },
     },
     {
-      id: 'trail', type: 'line', ...from('trails'),
+      id: 'trail', type: 'line', ...from('trails'), filter: ['!', ['has', 'colour2']],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': paint('colour'), 'line-width': zoom(9, 1.2, 13, 2.4, 16, 4.5) },
+    },
+    // Long trails such as the Israel Trail have two colours side by side.
+    ...([['colour', -1], ['colour2', 1]] as const).map(([field, side]) => ({
+      id: `trail-long-${field}`, type: 'line', ...from('trails'), filter: ['has', 'colour2'],
+      layout: { 'line-join': 'round' },
       paint: {
-        'line-color': ['match', ['get', 'colour'],
-          'red', COLOURS.red, 'blue', COLOURS.blue, 'green', COLOURS.green, 'black', COLOURS.black,
-          'orange', COLOURS.orange, 'purple', COLOURS.purple, 'yellow', COLOURS.yellow, 'brown', COLOURS.brown,
-          COLOURS.other],
-        'line-width': zoom(9, 1, 13, 2.6, 16, 4.5),
+        'line-color': paint(field), 'line-width': zoom(9, 1, 13, 1.7, 16, 3),
+        'line-offset': ['interpolate', ['exponential', 1.5], ['zoom'], 9, side * 0.5, 13, side * 0.85, 16, side * 1.5],
       },
+    })),
+    {
+      id: 'trail-also', type: 'line', ...from('trails'), filter: ['has', 'also'],
+      paint: { 'line-color': paint('also'), 'line-width': zoom(9, 1, 13, 2, 16, 3.5), 'line-dasharray': [2, 3] },
     },
     {
       id: 'contour-label', type: 'symbol', ...from('contours'), minzoom: 13, filter: ['==', ['get', 'index'], 1],
@@ -131,8 +147,9 @@ export function pillarStyle(files: MapFiles, language: 'he' | 'en'): StyleSpecif
       layout: { ...text(11).layout, 'symbol-placement': 'line' }, paint: text(11, '#2f6f9f').paint,
     },
     {
-      id: 'trail-label', type: 'symbol', ...from('trails'), minzoom: 12, filter: ['has', 'name'],
-      layout: { ...text(11).layout, 'symbol-placement': 'line' }, paint: text(11, '#5d2f16').paint,
+      id: 'trail-label', type: 'symbol', ...from('trails'), minzoom: 10, filter: ['has', 'name'],
+      layout: { ...text(12).layout, 'symbol-placement': 'line', 'symbol-spacing': 300, 'text-offset': [0, -0.9] },
+      paint: text(12).paint,
     },
     {
       id: 'military-label', type: 'symbol', ...from('military'), minzoom: 10, ...text(11, '#a01818'),

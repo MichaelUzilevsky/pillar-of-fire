@@ -6,6 +6,7 @@ export const en = {
     return all < 60 ? `${all} min` : `${Math.floor(all / 60)}:${String(all % 60).padStart(2, '0')} h`;
   },
   offline: 'Offline maps',
+  language: 'Language',
   close: 'Close',
   planHint: 'Tap the map to start a route',
   planNext: 'Tap the next point',
@@ -52,6 +53,8 @@ export const en = {
   testAlert: 'Test alert',
   testAlertBody: 'Locked-screen alerts work.',
   position: 'My position',
+  turnWithMe: 'Turn map with me',
+  northUp: 'North up',
   grid: 'Israeli grid',
   locationDenied: 'Pillar of Fire needs your location to guide you. Turn it on in Settings.',
   error: 'Something went wrong',
@@ -102,6 +105,7 @@ export const he: Strings = {
     return all < 60 ? `${all} דק׳` : `${Math.floor(all / 60)}:${String(all % 60).padStart(2, '0')} ש׳`;
   },
   offline: 'מפות לא מקוונות',
+  language: 'שפה',
   close: 'סגירה',
   planHint: 'הקישו על המפה כדי להתחיל מסלול',
   planNext: 'הקישו על הנקודה הבאה',
@@ -148,6 +152,8 @@ export const he: Strings = {
   testAlert: 'התראת ניסיון',
   testAlertBody: 'התראות במסך נעול עובדות.',
   position: 'המיקום שלי',
+  turnWithMe: 'סיבוב המפה איתי',
+  northUp: 'צפון למעלה',
   grid: 'רשת ישראל',
   locationDenied: 'האפליקציה צריכה את המיקום כדי להדריך אתכם. אפשר להפעיל בהגדרות.',
   error: 'משהו השתבש',
