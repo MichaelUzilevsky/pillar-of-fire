@@ -97,7 +97,8 @@ export default function ChecksScreen({ packUrl, onPackUrl, onClose }: {
       keyboardShouldPersistTaps="handled"
     >
       <View style={{ gap: 12 }}>
-        <View style={{ alignSelf: 'flex-start' }}><Button label={t.close} disabled={!!progress} onPress={onClose} /></View>
+        {/* A row, so the button's flexGrow acts on width and not height. */}
+        <View style={{ flexDirection: 'row', alignSelf: 'flex-start' }}><Button label={t.close} disabled={!!progress} onPress={onClose} /></View>
         <Text style={s.title} accessibilityRole="header">{t.checksTitle}</Text>
         <Text style={s.body}>
           {pack
