@@ -1,0 +1,11 @@
+node_modules/
+.expo/
+dist/
+ios/
+android/
+modules/valhalla/router/vendor/
+__pycache__/
+.pytest_cache/
+.DS_Store
+*.log
+!modules/**/ios/

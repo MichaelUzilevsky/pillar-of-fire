@@ -1,0 +1,39 @@
+name: Israel map pack
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 3 * *' # monthly, for fresh trails
+
+permissions:
+  contents: write
+
+concurrency: israel-pack
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install tools
+        run: |
+          pip install -r pipeline/requirements.txt
+          curl -fsSL -o /tmp/pmtiles.tgz https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/go-pmtiles_1.31.2_Linux_x86_64.tar.gz
+          echo "3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f  /tmp/pmtiles.tgz" | sha256sum -c
+          sudo tar -xzf /tmp/pmtiles.tgz -C /usr/local/bin pmtiles
+      - name: Test the pack builder
+        run: python -m pytest pipeline/tests -q
+      - name: Build and check the pack
+        run: python pipeline/build.py --out dist/pack
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view israel-pack >/dev/null 2>&1 || gh release create israel-pack --title "Israel offline pack" --notes "Downloaded by the Pillar of Fire app."
+          # The manifest goes last, so phones never see a list of files that aren't there yet.
+          find dist/pack -type f ! -name manifest.json -print0 | xargs -0 gh release upload israel-pack --clobber
+          gh release upload israel-pack dist/pack/manifest.json --clobber
+          echo "Map pack address: https://github.com/${{ github.repository }}/releases/download/israel-pack" >> "$GITHUB_STEP_SUMMARY"

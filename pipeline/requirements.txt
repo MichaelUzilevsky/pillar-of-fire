@@ -1,0 +1,11 @@
+# pyvalhalla builds the routing tiles the phone reads. Keep it on the same
+# 3.9.x line as the router in modules/valhalla (valhalla-mobile 0.6.6 = 3.9.2).
+pyvalhalla==3.9.1
+osmium==4.4.0
+tippecanoe==2.72.0
+numpy==2.6.0
+contourpy==1.4.0
+tifffile==2026.12.12
+imagecodecs
+shapely==2.2.0
+pytest

@@ -1,0 +1,7 @@
+{
+  "platforms": ["apple"],
+  "apple": {
+    "modules": ["PillarOfFireValhallaModule"],
+    "podspecPath": ["router/ValhallaRouter.podspec", "ios/PillarOfFireValhalla.podspec"]
+  }
+}
