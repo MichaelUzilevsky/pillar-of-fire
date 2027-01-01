@@ -7,11 +7,11 @@ Full plan: https://claude.ai/artifact/Acbrrnv1R3SUXdQbtGBKN9 (may need the owner
 ## Status
 
 Step 1 (prove the risky parts) compiles and runs in the iOS Simulator (2027-01-01): the real Israel pack is
-built and published, downloads, draws, and routes with heights on the device. It has **not run on an iPhone yet**.
+built and published, downloads, draws, and routes with heights on the device. It installs and opens on the iPhone (free Personal Team); the three checks are **not done yet**.
 Repo: https://github.com/MichaelUzilevsky/pillar-of-fire
 
 Next, in order:
-1. `npm run phone` (needs an Apple account signed in to Xcode).
+1. `npm run phone` renews the install (stops opening after 7 days).
 2. The three checks on the app's Offline maps screen: map, Masada route, GPS with the screen locked.
 
 Then: saved trek list and GPX import; day stages, campsites, water and dry stretches; weather (Open-Meteo, IMS
