@@ -48,13 +48,17 @@ def write_osm(path):
     ways.append(Way(id=3, nodes=road, tags={"highway": "residential", "name": "הדרך"}))
     nodes.append(Node(id=next(ids), location=(35.51, 31.51), tags={"natural": "spring", "name": "עין בדיקה"}))
     nodes.append(Node(id=next(ids), location=(35.53, 31.46), tags={"place": "village", "name": "כפר"}))
+    nodes.append(Node(id=next(ids), location=(35.52, 31.49), tags={"natural": "valley", "name": "קניון בדיקה"}))
+    nodes.append(Node(id=next(ids), location=(35.52, 31.47), tags={"historic": "archaeological_site", "name": "חורבה"}))
+    wadi = line([(31.455, 35.51), (31.455, 35.52)])
+    ways.append(Way(id=6, nodes=wadi, tags={"waterway": "wadi", "name": "נחל בדיקה"}))
     zone = line([(31.485, 35.495), (31.485, 35.505), (31.49, 35.505), (31.49, 35.495)])
     ways.append(Way(id=4, nodes=zone + zone[:1], tags={"landuse": "military", "military": "danger_area", "name": "שטח אש 1"}))
     park = line([(31.45, 35.49), (31.45, 35.55), (31.52, 35.55), (31.52, 35.49)])
     ways.append(Way(id=5, nodes=park + park[:1], tags={"leisure": "nature_reserve", "name": "שמורה"}))
     for n in sorted(nodes, key=lambda n: n.id):
         w.add_node(n)
-    for way in ways:
+    for way in sorted(ways, key=lambda w: w.id):
         w.add_way(way)
     w.add_relation(Relation(id=1, members=[("w", 2, "")], tags={
         "type": "route", "route": "hiking", "network": "nwn", "name": "שביל ישראל",
@@ -81,6 +85,7 @@ def pack(tmp_path_factory):
     build.build_map(work / "layers", out / "map.pmtiles")
     (out / "areas.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": layers.hazards}))
     build.write_places(layers, out / "pois.geojson")
+    build.write_search(layers, out / "search.json")
     build.build_routing(work / "test.osm.pbf", work, out / "elevation", out / "routing.tar")
     build.write_manifest(out)
     dem.LATS, dem.LONS = saved
@@ -112,6 +117,15 @@ def test_places_for_the_app(pack):
     found = json.loads((pack["out"] / "pois.geojson").read_text())["features"]
     # The peak is on the map but is not something to plan around.
     assert [(f["properties"]["class"], f["properties"]["name"]) for f in found] == [("spring", "עין בדיקה")]
+
+
+def test_search_finds_what_hikers_name(pack):
+    found = json.loads((pack["out"] / "search.json").read_text())
+    assert {(e["name"], e["kind"]) for e in found} == {
+        ("פסגה", "peak"), ("כפר", "town"), ("קניון בדיקה", "valley"), ("חורבה", "site"),
+        ("נחל בדיקה", "stream"), ("שמורה", "reserve"), ("שביל ישראל", "trail")}
+    # Springs and campsites are searched from the places file, so listing them here would show them twice.
+    assert all(len(e["point"]) == 2 for e in found)
 
 
 def test_contours_sit_at_their_height(pack):
@@ -170,7 +184,7 @@ def test_difficulty_limit_avoids_the_harder_trail(pack):
 def test_manifest_lists_every_file(pack):
     manifest = json.loads((pack["out"] / "manifest.json").read_text())
     assert {f["path"] for f in manifest["files"]} == {
-        "map.pmtiles", "routing.tar", "areas.geojson", "pois.geojson", "elevation/N31/N31E035.hgt.gz"}
+        "map.pmtiles", "routing.tar", "areas.geojson", "pois.geojson", "search.json", "elevation/N31/N31E035.hgt.gz"}
     assert all(len(f["sha256"]) == 64 for f in manifest["files"])
 
 

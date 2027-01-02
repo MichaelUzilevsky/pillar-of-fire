@@ -53,6 +53,20 @@ TRIP_PROPS = ("class", "name", "name_en", "drinkable", "intermittent", "seasonal
 PLACES = {"city": 5, "town": 8, "village": 10, "suburb": 12, "hamlet": 11, "locality": 13}
 
 
+# Named things a hiker searches for that no other file lists. Springs and campsites are in TRIP_CLASSES.
+SEARCH_POIS = {"peak", "cave", "waterfall"}
+HISTORIC = {"archaeological_site", "ruins", "castle", "fort", "monument"}
+
+
+def search_kind(tags):
+    """The search kind of a valley or historic site, or None."""
+    if tags.get("natural") == "valley":
+        return "valley"
+    if tags.get("historic") in HISTORIC:
+        return "site"
+    return None
+
+
 def clean(text):
     if not text:
         return None
@@ -170,11 +184,15 @@ class Layers(osmium.SimpleHandler):
         if "class" in props:
             self.counts[f"{layer}:{props['class']}"] += 1
 
-    def index(self, props, lon, lat):
-        """Remembers a named town, peak or trail once, for the app's search."""
-        if props.get("name"):
-            self.search.setdefault(props["name"], {
-                "name": props["name"], "name_en": props.get("name_en"), "point": [round(lon, 5), round(lat, 5)]})
+    def index(self, kind, props, lon, lat):
+        """Remembers a named thing for the app's search."""
+        name = props.get("name")
+        if not name:
+            return
+        # A trail or stream is many ways under one name: list it once. Points may share a name far apart.
+        where = None if kind in ("trail", "stream") else (round(lon, 1), round(lat, 1))
+        self.search.setdefault((name, kind, where), {
+            "name": name, "name_en": props.get("name_en"), "kind": kind, "point": [round(lon, 5), round(lat, 5)]})
 
     def point(self, tags, lon, lat):
         geometry = {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]}
@@ -190,8 +208,8 @@ class Layers(osmium.SimpleHandler):
                     "intermittent": tags.get("intermittent"),
                     "drinkable": tags.get("drinking_water"), **names(tags)}
                 self.emit("pois", geometry, props, zoom)
-                if cls == "peak":
-                    self.index(props, lon, lat)
+                if cls in SEARCH_POIS:
+                    self.index(cls, props, lon, lat)
                 if cls in TRIP_CLASSES:
                     kept = {k: props[k] for k in TRIP_PROPS if props.get(k) is not None}
                     self.trip_places.append({"type": "Feature", "geometry": geometry, "properties": kept})
@@ -201,22 +219,30 @@ class Layers(osmium.SimpleHandler):
         if not len(n.tags) or not n.location.valid():
             return
         self.point(n.tags, n.location.lon, n.location.lat)
+        if kind := search_kind(n.tags):
+            self.index(kind, names(n.tags), n.location.lon, n.location.lat)
         place = n.tags.get("place")
         if place in PLACES and n.tags.get("name"):
-            self.index(names(n.tags), n.location.lon, n.location.lat)
+            self.index("town", names(n.tags), n.location.lon, n.location.lat)
             self.emit("places", {"type": "Point", "coordinates":
                                  [round(n.location.lon, 6), round(n.location.lat, 6)]},
                       {"class": place, **names(n.tags)}, PLACES[place])
 
     def way(self, w):
         highway, waterway = w.tags.get("highway"), w.tags.get("waterway")
-        if highway not in ROADS and waterway not in ("river", "stream", "wadi", "canal"):
+        kind = search_kind(w.tags)
+        if highway not in ROADS and waterway not in ("river", "stream", "wadi", "canal") and not kind:
             return
         try:
             line = wkb.loads(self.geo.create_linestring(w), hex=True)
         except (RuntimeError, osmium.InvalidLocationError):
             return
         geometry = mapping(line)
+        # A closed way with a historic tag is an area, and is indexed there.
+        if kind and not w.is_closed():
+            self.index(kind, names(w.tags), *line.coords[len(line.coords) // 2])
+        if waterway in ("river", "stream", "wadi"):
+            self.index("stream", names(w.tags), *line.coords[len(line.coords) // 2])
         if waterway:
             dry = waterway == "wadi" or w.tags.get("intermittent") == "yes"
             self.emit("waterway", geometry, {
@@ -230,7 +256,7 @@ class Layers(osmium.SimpleHandler):
             if painted or routes:
                 props = trail_props(painted, routes)
                 self.emit("trails", geometry, props, 8 if props["national"] else 10)
-                self.index(props, *line.coords[0])
+                self.index("trail", props, *line.coords[0])
                 if props["colour"] != "other":
                     self.trail_km += osmium.geom.haversine_distance(w.nodes) / 1000
 
@@ -241,7 +267,8 @@ class Layers(osmium.SimpleHandler):
         mil, reserve = military_kind(tags), is_reserve(tags)
         building = "building" in tags
         poi = any(tags.get(k) == v for k, v in POIS)
-        if not (land or water or mil or reserve or building or poi):
+        kind = search_kind(tags) or ("reserve" if reserve else None)
+        if not (land or water or mil or reserve or building or poi or kind):
             return
         try:
             shape = wkb.loads(self.geo.create_multipolygon(a), hex=True)
@@ -253,6 +280,9 @@ class Layers(osmium.SimpleHandler):
         if poi:
             p = shape.representative_point()
             self.point(tags, p.x, p.y)
+        if kind and tags.get("name"):
+            centre = shape.representative_point()
+            self.index(kind, names(tags), centre.x, centre.y)
         geometry = mapping(shape)
         if mil or reserve:
             small = shape.simplify(0.0001)  # about 10 m

@@ -105,7 +105,7 @@ def write_places(layers, out):
 
 
 def write_search(layers, out):
-    """Towns, peaks and trails by name, for the app's search."""
+    """Places, streams, reserves and trails by name, for the app's search."""
     entries = [{k: v for k, v in e.items() if v is not None} for e in layers.search.values()]
     out.write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")))
 
